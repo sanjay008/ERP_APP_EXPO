@@ -24,7 +24,6 @@ function SelectionListItem({ label, selected, onPress, showCheckbox = true }: Pr
       >
         {label}
       </Text>
-      <View style={styles.divider} />
     </Pressable>
   );
 }
@@ -34,16 +33,18 @@ export default React.memo(SelectionListItem);
 const styles = StyleSheet.create({
   row: {
     minHeight: 48,
-    paddingHorizontal: 4,
+    paddingHorizontal: 8,
     paddingVertical: 12,
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    position: "relative",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.border,
   },
   rowSelected: {
     backgroundColor: Colors.lightprimary1,
     borderRadius: 4,
+    borderBottomColor: "transparent",
   },
   checkbox: {
     width: 18,
@@ -73,14 +74,5 @@ const styles = StyleSheet.create({
   },
   labelSelected: {
     color: Colors.black,
-  },
-  divider: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    borderBottomWidth: 1,
-    borderStyle: "dashed",
-    borderColor: Colors.border,
   },
 });

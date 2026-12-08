@@ -151,6 +151,7 @@ export const apiConstants = {
   projectPhotoFolders: `${baseUrlnew}projects/photo-folders`,
   projectUploadPhoto: `${baseUrlnew}projects/upload-photo`,
   projectRemoveFile: `${baseUrlnew}projects/remove-file`,
+  projectTogglePhotoFolderMail: `${baseUrlnew}projects/toggle-photo-folder-mail`,
   projectSendMail: `${baseUrlnew}projects/send-mail`,
   allRelationsTabs: `${baseUrlnew}all-relations/tabs`,
   allRelationsList: `${baseUrlnew}all-relations/list`,

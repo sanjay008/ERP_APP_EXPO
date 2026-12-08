@@ -35,9 +35,11 @@ import { listScreenStyles } from "../../utils/listScreenStyles";
 import { useAppData } from "../../context/AppDataContext";
 import { useApiErrorState } from "../../hooks/useApiErrorState";
 import {
+  dismissAppKeyboard,
   pickTicketCamera,
   pickTicketDocuments,
   pickTicketGallery,
+  waitForModalSettled,
 } from "../../utils/ticketFilePicker";
 
 
@@ -535,25 +537,35 @@ export default function TicketDetails() {
   }, []);
 
   const openCamera = useCallback(async () => {
+    dismissAppKeyboard();
+    await waitForModalSettled();
     const result = await pickTicketCamera();
+    dismissAppKeyboard();
     if (result.ok) await appendPickedFiles(result.assets);
   }, [appendPickedFiles]);
 
   const openGallery = useCallback(async () => {
+    dismissAppKeyboard();
+    await waitForModalSettled();
     const result = await pickTicketGallery();
+    dismissAppKeyboard();
     if (result.ok) await appendPickedFiles(result.assets);
   }, [appendPickedFiles]);
 
   const openDocument = useCallback(async () => {
+    dismissAppKeyboard();
+    await waitForModalSettled();
     const result = await pickTicketDocuments();
+    dismissAppKeyboard();
     if (result.ok) await appendPickedFiles(result.assets);
   }, [appendPickedFiles]);
 
   const handleFileOptionConfirm = useCallback(
     (option: OptionItem) => {
-      if (option.id === "camera") openCamera();
-      else if (option.id === "gallery") openGallery();
-      else if (option.id === "files") openDocument();
+      dismissAppKeyboard();
+      if (option.id === "camera") void openCamera();
+      else if (option.id === "gallery") void openGallery();
+      else if (option.id === "files") void openDocument();
     },
     [openCamera, openDocument, openGallery]
   );

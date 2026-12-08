@@ -14,6 +14,7 @@ import ScreenHeader from "../../Components/ScreenHeader";
 import ApiFeedback from "../../Components/ApiFeedback";
 import FallBackImage from "../../Components/FallBackImage";
 import SelectionBottomSheet, { type SheetOption } from "../../Components/SelectionBottomSheet";
+import ProjectSendMailPhotosSheet from "../../Components/ProjectSendMailPhotosSheet";
 import { RegisterBackContext } from "../../constants/GoBackContext";
 import { useAppData } from "../../context/AppDataContext";
 import { useApiErrorState } from "../../hooks/useApiErrorState";
@@ -24,11 +25,11 @@ import {
   fetchProjectFiles,
   fetchProjectRelationOptions,
   formatProjectBudget,
-  projectFileId,
   projectPersonId,
   sendProjectMail,
   type ProjectActivity,
   type ProjectDetail,
+  type ProjectFilesData,
   type ProjectPerson,
   type ProjectRelationRecord,
   type ProjectRelationType,
@@ -48,7 +49,7 @@ import { CONNECTION_UI } from "../../utils/connectionTheme";
 import { LIST_CARD_SHADOW, listScreenStyles } from "../../utils/listScreenStyles";
 import { isOpenableAddress, openMapsAddress } from "../../utils/openMaps";
 import { Images } from "../../utils/Images";
-import ProjectFilesSections, { projectFileLabel } from "./ProjectFilesSections";
+import ProjectFilesSections from "./ProjectFilesSections";
 
 function formatDisplayDate(dateString?: string) {
   if (!dateString) return "--";
@@ -244,9 +245,9 @@ export default function ProjectDetailsScreen() {
   const [optionRecords, setOptionRecords] = useState<ProjectRelationRecord[]>([]);
   const [optionsBusy, setOptionsBusy] = useState(false);
   const [mailContactSheetVisible, setMailContactSheetVisible] = useState(false);
-  const [mailDocumentSheetVisible, setMailDocumentSheetVisible] = useState(false);
+  const [mailPhotosSheetVisible, setMailPhotosSheetVisible] = useState(false);
   const [mailContactId, setMailContactId] = useState<string | number | null>(null);
-  const [mailFileOptions, setMailFileOptions] = useState<SheetOption[]>([]);
+  const [mailFiles, setMailFiles] = useState<ProjectFilesData | null>(null);
   const [mailBusy, setMailBusy] = useState(false);
   const { apiError, clearApiError, captureApiError } = useApiErrorState();
 
@@ -350,55 +351,34 @@ export default function ProjectDetailsScreen() {
       return;
     }
     setMailContactId(null);
-    setMailFileOptions([]);
-    setMailDocumentSheetVisible(false);
+    setMailFiles(null);
+    setMailPhotosSheetVisible(false);
     setMailContactSheetVisible(true);
   };
 
-  const openMailDocuments = async (contactId: string | number) => {
+  const openMailPhotos = async (contactId: string | number) => {
     if (!params.id) return;
     try {
       setMailBusy(true);
       setMailContactId(contactId);
+      // Fresh files so latest folder include_in_mail (after toggles) is used.
       const files = await fetchProjectFiles(params.id);
-      const options: SheetOption[] = [
-        ...files.documents.map((item) => {
-          const id = projectFileId(item);
-          return id == null || id === ""
-            ? null
-            : {
-                id,
-                label: projectFileLabel(item, t("Document")),
-                raw: item,
-              };
-        }),
-        ...files.photos.map((item) => {
-          const id = projectFileId(item);
-          return id == null || id === ""
-            ? null
-            : {
-                id,
-                label: projectFileLabel(item, t("Photo")),
-                raw: item,
-              };
-        }),
-      ].filter((item): item is SheetOption => item != null);
-
-      if (!options.length) {
+      if (!files.photos.length) {
         setToast({
           top: 45,
-          text: t("No documents available"),
+          text: t("No photos"),
           type: "error",
           visible: true,
         });
         setMailContactId(null);
+        setMailFiles(null);
         return;
       }
-
-      setMailFileOptions(options);
-      setMailDocumentSheetVisible(true);
+      setMailFiles(files);
+      setMailPhotosSheetVisible(true);
     } catch (error) {
       setMailContactId(null);
+      setMailFiles(null);
       setToast({
         top: 45,
         text: parseApiError(error, t("Something went wrong")).message,
@@ -412,13 +392,13 @@ export default function ProjectDetailsScreen() {
 
   const submitSendMail = async (
     contactId: string | number,
-    documentIds: Array<string | number>
+    photoIds: Array<string | number>
   ) => {
     if (!params.id || mailBusy) return;
-    if (!documentIds.length) {
+    if (!photoIds.length) {
       setToast({
         top: 45,
-        text: t("Select at least one document"),
+        text: t("Select at least one photo"),
         type: "error",
         visible: true,
       });
@@ -426,15 +406,16 @@ export default function ProjectDetailsScreen() {
     }
     try {
       setMailBusy(true);
-      const response = await sendProjectMail(params.id, contactId, documentIds);
+      const response = await sendProjectMail(params.id, contactId, photoIds);
       setToast({
         top: 45,
         text: response.message || t("Mail sent"),
         type: "success",
         visible: true,
       });
+      setMailPhotosSheetVisible(false);
       setMailContactId(null);
-      setMailFileOptions([]);
+      setMailFiles(null);
     } catch (error) {
       setToast({
         top: 45,
@@ -680,32 +661,23 @@ export default function ProjectDetailsScreen() {
           const contactId = selected[0]?.id;
           setMailContactSheetVisible(false);
           if (contactId != null && contactId !== "") {
-            void openMailDocuments(contactId);
+            void openMailPhotos(contactId);
           }
         }}
       />
 
-      <SelectionBottomSheet
-        visible={mailDocumentSheetVisible}
-        title={t("Select documents")}
-        searchPlaceholder={t("Search")}
-        confirmText={t("Send")}
-        options={mailFileOptions}
-        selectedIds={[]}
-        multiSelect
+      <ProjectSendMailPhotosSheet
+        visible={mailPhotosSheetVisible}
+        files={mailFiles}
+        sending={mailBusy}
         onClose={() => {
-          setMailDocumentSheetVisible(false);
+          setMailPhotosSheetVisible(false);
           setMailContactId(null);
-          setMailFileOptions([]);
+          setMailFiles(null);
         }}
-        onConfirm={(selected) => {
-          const contactId = mailContactId;
-          setMailDocumentSheetVisible(false);
-          if (contactId == null) return;
-          void submitSendMail(
-            contactId,
-            selected.map((item) => item.id)
-          );
+        onSend={(photoIds) => {
+          if (mailContactId == null) return;
+          void submitSendMail(mailContactId, photoIds);
         }}
       />
     </View>

@@ -4,6 +4,7 @@ import {
   Linking,
   Pressable,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from "react-native";
@@ -15,15 +16,15 @@ import HtmlContent from "../../Components/HtmlContent";
 import { RegisterBackContext } from "../../constants/GoBackContext";
 import { useAppData } from "../../context/AppDataContext";
 import {
-  collectProjectFolderNames,
+  buildPhotoFolderRows,
   fetchProjectFiles,
-  projectFolderName,
+  togglePhotoFolderMail,
   uploadProjectDocument,
   type ProjectFileItem,
   type ProjectFilesData,
 } from "../../services/projectService";
 import { getDropboxDirectLink } from "../../services/eventService";
-import { parseApiError } from "../../utils/apiError";
+import { isEmptyParsedError, parseApiError } from "../../utils/apiError";
 import { hasPermission } from "../../utils/permissionFlags";
 import { pickTicketDocuments } from "../../utils/ticketFilePicker";
 import { AppColors } from "../../utils/theme";
@@ -37,7 +38,7 @@ type Props = {
   projectId?: string | number;
 };
 
-type BusyKey = "document" | "folder" | `photo:${string}` | null;
+type BusyKey = "document" | "folder" | `mail:${string}` | `photo:${string}` | null;
 
 export function projectFileUrl(item: ProjectFileItem) {
   const raw =
@@ -147,6 +148,9 @@ export default function ProjectFilesSections({ projectId }: Props) {
   const canCreateDocuments = hasPermission(permissions, "project_documents_mobile", "create");
   const canReadPhotos = hasPermission(permissions, "project_photos_mobile", "read");
   const canCreatePhotos = hasPermission(permissions, "project_photos_mobile", "create");
+  const canToggleMail =
+    hasPermission(permissions, "project_send_mail_mobile", "create") ||
+    hasPermission(permissions, "project_mobile", "update");
 
   const [files, setFiles] = useState<ProjectFilesData>({
     folders: [],
@@ -157,19 +161,10 @@ export default function ProjectFilesSections({ projectId }: Props) {
   const [busyKey, setBusyKey] = useState<BusyKey>(null);
 
   const busy = Boolean(busyKey);
-  const folderNames = useMemo(() => collectProjectFolderNames(files), [files]);
-  const photosByFolder = useMemo(() => {
-    const groups: Record<string, ProjectFileItem[]> = {};
-    folderNames.forEach((name) => {
-      groups[name] = [];
-    });
-    files.photos.forEach((photo) => {
-      const name = projectFolderName(photo) || t("Photos");
-      if (!groups[name]) groups[name] = [];
-      groups[name].push(photo);
-    });
-    return groups;
-  }, [files.photos, folderNames, t]);
+  const folderRows = useMemo(
+    () => buildPhotoFolderRows(files, t("Photos")),
+    [files, t]
+  );
 
   const loadFiles = useCallback(async (silent = false) => {
     if (projectId == null || projectId === "") return;
@@ -178,9 +173,12 @@ export default function ProjectFilesSections({ projectId }: Props) {
       setFiles(await fetchProjectFiles(projectId));
       loadedOnce.current = true;
     } catch (error) {
+      const parsed = parseApiError(error, t("Something went wrong"));
+      // Empty files is valid — don't spam toast on focus refresh.
+      if (silent && isEmptyParsedError(parsed)) return;
       setToast({
         top: 45,
-        text: parseApiError(error, t("Something went wrong")).message,
+        text: parsed.message,
         type: "error",
         visible: true,
       });
@@ -223,6 +221,39 @@ export default function ProjectFilesSections({ projectId }: Props) {
       await uploadProjectDocument(projectId, picked.assets);
       await loadFiles(true);
     } catch (error) {
+      showError(error);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const onToggleFolderMail = async (folderId: string | number, nextValue: boolean) => {
+    const key = `mail:${String(folderId)}` as const;
+    if (busyKey === key) return;
+
+    const previous = files.folders.map((item) => ({ ...item }));
+    setFiles((prev) => ({
+      ...prev,
+      folders: prev.folders.map((item) =>
+        String(item.id) === String(folderId)
+          ? { ...item, include_in_mail: nextValue }
+          : item
+      ),
+    }));
+
+    try {
+      setBusyKey(key);
+      const result = await togglePhotoFolderMail(folderId, nextValue);
+      setFiles((prev) => ({
+        ...prev,
+        folders: prev.folders.map((item) =>
+          String(item.id) === String(folderId)
+            ? { ...item, include_in_mail: result.include_in_mail }
+            : item
+        ),
+      }));
+    } catch (error) {
+      setFiles((prev) => ({ ...prev, folders: previous }));
       showError(error);
     } finally {
       setBusyKey(null);
@@ -312,32 +343,52 @@ export default function ProjectFilesSections({ projectId }: Props) {
       <View style={styles.card}>
         {loading ? (
           <ActivityIndicator color={AppColors.primary} />
-        ) : folderNames.length ? (
-          folderNames.map((name) => {
-            const count = photosByFolder[name]?.length ?? 0;
+        ) : folderRows.length ? (
+          folderRows.map((folder, index) => {
+            const openFolder = () =>
+              router.push({
+                pathname: "/(app)/projects/photos",
+                params: {
+                  projectId: String(projectId ?? ""),
+                  folder: folder.name,
+                },
+              });
+            const mailBusy = busyKey === `mail:${String(folder.id ?? "")}`;
+            const canToggle = canToggleMail && folder.id != null && folder.id !== "";
             return (
-              <Pressable
-                key={name}
-                style={styles.folderRow}
-                onPress={() =>
-                  router.push({
-                    pathname: "/(app)/projects/photos",
-                    params: {
-                      projectId: String(projectId ?? ""),
-                      folder: name,
-                    },
-                  })
-                }
+              <View
+                key={`${folder.id ?? "name"}-${folder.name}`}
+                style={[styles.folderRow, index === folderRows.length - 1 && styles.folderRowLast]}
               >
-                <View style={styles.folderIconWrap}>
-                  <Ionicons name="folder" size={16} color={AppColors.primary} />
-                </View>
-                <Text style={styles.folderTitle} numberOfLines={1}>
-                  {name}
-                </Text>
-                {count > 0 ? <Text style={styles.folderCount}>{count}</Text> : null}
-                <Ionicons name="chevron-forward" size={18} color={AppColors.subtitle} />
-              </Pressable>
+                <Pressable style={styles.folderMain} onPress={openFolder}>
+                  <View style={styles.folderIconWrap}>
+                    <Ionicons name="folder" size={16} color={AppColors.primary} />
+                  </View>
+                  <Text style={styles.folderTitle} numberOfLines={1}>
+                    {folder.name}
+                  </Text>
+                </Pressable>
+                {canToggle ? (
+                  <Switch
+                    value={folder.include_in_mail}
+                    disabled={mailBusy}
+                    onValueChange={(value) => {
+                      if (folder.id == null) return;
+                      void onToggleFolderMail(folder.id, value);
+                    }}
+                    trackColor={{ false: AppColors.dicline, true: "#22C55E" }}
+                    thumbColor={AppColors.white}
+                    ios_backgroundColor={AppColors.dicline}
+                    style={styles.folderSwitch}
+                  />
+                ) : null}
+                <Pressable style={styles.folderMeta} onPress={openFolder} hitSlop={6}>
+                  {folder.photoCount > 0 ? (
+                    <Text style={styles.folderCount}>{folder.photoCount}</Text>
+                  ) : null}
+                  <Ionicons name="chevron-forward" size={18} color={AppColors.subtitle} />
+                </Pressable>
+              </View>
             );
           })
         ) : (
@@ -674,13 +725,32 @@ const styles = StyleSheet.create({
   folderRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    paddingVertical: 12,
+    gap: 8,
+    paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: "#EEF1F5",
   },
+  folderRowLast: {
+    borderBottomWidth: 0,
+  },
+  folderMain: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  folderMeta: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingLeft: 2,
+  },
+  folderSwitch: {
+    transform: [{ scaleX: 0.88 }, { scaleY: 0.88 }],
+  },
   folderCount: {
-    minWidth: 24,
+    minWidth: 20,
     textAlign: "center",
     fontFamily: FONTS.LexendSemiBold,
     fontSize: 13,

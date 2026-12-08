@@ -1,6 +1,11 @@
 import ApiService from "../utils/Apiservice";
 import { apiConstants } from "../utils/apiConstants";
-import { AppApiError, flattenFieldErrors, toAppApiError } from "../utils/apiError";
+import {
+  AppApiError,
+  flattenFieldErrors,
+  isEmptyListResponse,
+  toAppApiError,
+} from "../utils/apiError";
 import { getData } from "../utils/storeData";
 
 export type ProjectStatus = {
@@ -313,6 +318,7 @@ export async function fetchProjectRelationOptions(
   });
 
   if (!response?.status) {
+    if (isEmptyListResponse(response)) return [];
     throw toAppApiError(response);
   }
 
@@ -421,6 +427,8 @@ export type ProjectFileItem = {
   file_path?: string;
   file_extension?: string;
   file_type?: string;
+  /** Photo folder mail flag from projects/files (folders[]). */
+  include_in_mail?: boolean;
 };
 
 export type ProjectFilesData = {
@@ -428,6 +436,17 @@ export type ProjectFilesData = {
   documents: ProjectFileItem[];
   photos: ProjectFileItem[];
 };
+
+export type ProjectPhotoFolderRow = {
+  id?: string | number;
+  name: string;
+  include_in_mail: boolean;
+  photoCount: number;
+};
+
+function parseIncludeInMail(value: unknown): boolean {
+  return value === true || value === 1 || value === "1";
+}
 
 export type ProjectUploadFile = {
   uri: string;
@@ -438,6 +457,7 @@ export type ProjectUploadFile = {
 function normalizeFileItem(raw: unknown): ProjectFileItem | null {
   const item = asRecord(raw);
   if (!item) return null;
+  const id = item.id ?? item.folder_id;
   const name = String(item.name || item.title || item.folder_name || "").trim();
   const folderName = String(item.folder_name || item.name || "").trim();
   const firstUrl = [
@@ -452,7 +472,7 @@ function normalizeFileItem(raw: unknown): ProjectFileItem | null {
     .map((value) => String(value || "").trim())
     .find(Boolean);
   return {
-    id: item.id,
+    id: id != null && id !== "" ? id : undefined,
     name,
     folder_name: folderName || undefined,
     title: item.title != null ? String(item.title) : undefined,
@@ -462,6 +482,7 @@ function normalizeFileItem(raw: unknown): ProjectFileItem | null {
     file_path: item.file_path != null ? String(item.file_path) : undefined,
     file_extension: item.file_extension != null ? String(item.file_extension) : undefined,
     file_type: item.file_type != null ? String(item.file_type) : undefined,
+    include_in_mail: parseIncludeInMail(item.include_in_mail),
   };
 }
 
@@ -512,6 +533,49 @@ export function collectProjectFolderNames(data: ProjectFilesData) {
   return [...names];
 }
 
+/** Folder rows for Photos list + mail switch (uses data.folders include_in_mail). */
+export function buildPhotoFolderRows(data: ProjectFilesData, fallbackName = "Photos"): ProjectPhotoFolderRow[] {
+  const map = new Map<string, ProjectPhotoFolderRow>();
+
+  data.folders.forEach((item) => {
+    const name = projectFolderName(item);
+    if (!name) return;
+    map.set(name, {
+      id: item.id,
+      name,
+      include_in_mail: Boolean(item.include_in_mail),
+      photoCount: 0,
+    });
+  });
+
+  data.photos.forEach((photo) => {
+    const name = projectFolderName(photo) || fallbackName;
+    const existing = map.get(name);
+    if (existing) {
+      existing.photoCount += 1;
+      return;
+    }
+    map.set(name, {
+      id: undefined,
+      name,
+      include_in_mail: false,
+      photoCount: 1,
+    });
+  });
+
+  return Array.from(map.values());
+}
+
+export function folderIncludeMap(data: ProjectFilesData): Record<string, boolean> {
+  const map: Record<string, boolean> = {};
+  data.folders.forEach((item) => {
+    const name = projectFolderName(item);
+    if (!name) return;
+    map[name] = Boolean(item.include_in_mail);
+  });
+  return map;
+}
+
 export async function fetchProjectFiles(projectId: string | number) {
   const ctx = await getUserContext();
   const response = await ApiService<unknown>(apiConstants.projectFiles, {
@@ -525,6 +589,10 @@ export async function fetchProjectFiles(projectId: string | number) {
   });
 
   if (!response?.status) {
+    // Backend often returns status:false + "No data found" for empty files.
+    if (isEmptyListResponse(response)) {
+      return { folders: [], documents: [], photos: [] };
+    }
     throw toAppApiError(response);
   }
 
@@ -673,6 +741,41 @@ export async function uploadProjectPhoto(
   }
 
   return response;
+}
+
+export async function togglePhotoFolderMail(
+  folderId: string | number,
+  includeInMail: boolean
+) {
+  const ctx = await getUserContext();
+  const response = await ApiService<{
+    folder?: { id?: string | number; include_in_mail?: boolean | number | string };
+  }>(apiConstants.projectTogglePhotoFolderMail, {
+    includeToken: true,
+    customData: {
+      relaties_id: ctx.relaties_id,
+      role: ctx.role,
+      user_id: ctx.user_id,
+      folder_id: folderId,
+      include_in_mail: includeInMail ? 1 : 0,
+    },
+  });
+
+  if (!response?.status) {
+    throw toAppApiError(response);
+  }
+
+  const folder = asRecord(response.data)?.folder ?? asRecord(response.data);
+  const include =
+    folder && "include_in_mail" in folder
+      ? parseIncludeInMail(folder.include_in_mail)
+      : includeInMail;
+
+  return {
+    ...response,
+    include_in_mail: include,
+    folder_id: folder?.id ?? folderId,
+  };
 }
 
 export async function sendProjectMail(

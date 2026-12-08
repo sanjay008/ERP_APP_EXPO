@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { StyleSheet, View } from "react-native";
 import {
   RichEditor,
@@ -7,6 +7,10 @@ import {
 } from "react-native-pell-rich-editor";
 import { Colors } from "../utils/colors";
 import { FONTS } from "../utils/FONTS";
+
+export type RichDescriptionEditorHandle = {
+  blur: () => void;
+};
 
 type Props = {
   value: string;
@@ -18,56 +22,71 @@ type Props = {
   contentKey?: string | number;
 };
 
-function RichDescriptionEditor({
-  value,
-  onChange,
-  placeholder = "Type here...",
-  error = false,
-  disabled = false,
-  compact = false,
-  contentKey,
-}: Props) {
-  const editorRef = useRef<RichEditor>(null);
-  const initializedRef = useRef(false);
+const RichDescriptionEditor = forwardRef<RichDescriptionEditorHandle, Props>(
+  function RichDescriptionEditor(
+    {
+      value,
+      onChange,
+      placeholder = "Type here...",
+      error = false,
+      disabled = false,
+      compact = false,
+      contentKey,
+    },
+    ref
+  ) {
+    const editorRef = useRef<RichEditor>(null);
+    const initializedRef = useRef(false);
 
-  useEffect(() => {
-    if (contentKey !== undefined) {
-      initializedRef.current = false;
-    }
-  }, [contentKey]);
+    useImperativeHandle(ref, () => ({
+      blur: () => {
+        try {
+          editorRef.current?.blurContentEditor();
+          editorRef.current?.dismissKeyboard?.();
+        } catch {
+          // ignore
+        }
+      },
+    }));
 
-  useEffect(() => {
-    if (initializedRef.current) {
-      return;
-    }
-    editorRef.current?.setContentHTML(value || "");
-    if (value || contentKey !== undefined) {
-      initializedRef.current = true;
-    }
-  }, [value, contentKey]);
+    useEffect(() => {
+      if (contentKey !== undefined) {
+        initializedRef.current = false;
+      }
+    }, [contentKey]);
 
-  return (
-    <View style={styles.wrapper}>
-      <View
-        style={[
-          styles.editorShell,
-          compact && styles.editorShellCompact,
-          error ? styles.editorError : null,
-          disabled ? styles.editorDisabled : null,
-        ]}
-      >
-        <RichEditor
-          ref={editorRef}
-          scrollEnabled={compact}
-          disabled={disabled}
-          initialContentHTML={value || ""}
-          placeholder={placeholder}
-          onChange={onChange}
-          editorStyle={{
-            backgroundColor: Colors.white,
-            color: Colors.black,
-            placeholderColor: Colors.placeholder,
-            contentCSSText: `
+    useEffect(() => {
+      if (initializedRef.current) {
+        return;
+      }
+      editorRef.current?.setContentHTML(value || "");
+      if (value || contentKey !== undefined) {
+        initializedRef.current = true;
+      }
+    }, [value, contentKey]);
+
+    return (
+      <View style={styles.wrapper}>
+        <View
+          style={[
+            styles.editorShell,
+            compact && styles.editorShellCompact,
+            error ? styles.editorError : null,
+            disabled ? styles.editorDisabled : null,
+          ]}
+        >
+          <RichEditor
+            ref={editorRef}
+            scrollEnabled={compact}
+            disabled={disabled}
+            initialContentHTML={value || ""}
+            placeholder={placeholder}
+            onChange={onChange}
+            editorStyle={{
+              backgroundColor: Colors.white,
+              color: Colors.black,
+              placeholderColor: Colors.placeholder,
+              contentCSSText: `
               font-family: ${FONTS.OutfitRegular};
               font-size: 14px;
               line-height: 22px;
@@ -77,7 +96,7 @@ function RichDescriptionEditor({
               overflow: hidden;
               word-break: break-word;
             `,
-            cssText: `
+              cssText: `
               body {
                 margin: 0;
                 padding: 0;
@@ -88,34 +107,35 @@ function RichDescriptionEditor({
                 overflow: hidden;
               }
             `,
-          }}
-          style={[styles.editorInner, compact && styles.editorInnerCompact]}
-        />
-      </View>
+            }}
+            style={[styles.editorInner, compact && styles.editorInnerCompact]}
+          />
+        </View>
 
-      <View style={[styles.toolbarShell, error ? styles.editorError : null]}>
-        <RichToolbar
-          editor={editorRef}
-          disabled={disabled}
-          selectedIconTint={Colors.primary}
-          iconTint={Colors.black}
-          actions={[
-            actions.setBold,
-            actions.setItalic,
-            actions.setUnderline,
-            actions.heading1,
-            actions.heading2,
-            actions.insertBulletsList,
-            actions.insertOrderedList,
-            actions.undo,
-            actions.redo,
-          ]}
-          style={styles.toolbarInner}
-        />
+        <View style={[styles.toolbarShell, error ? styles.editorError : null]}>
+          <RichToolbar
+            editor={editorRef}
+            disabled={disabled}
+            selectedIconTint={Colors.primary}
+            iconTint={Colors.black}
+            actions={[
+              actions.setBold,
+              actions.setItalic,
+              actions.setUnderline,
+              actions.heading1,
+              actions.heading2,
+              actions.insertBulletsList,
+              actions.insertOrderedList,
+              actions.undo,
+              actions.redo,
+            ]}
+            style={styles.toolbarInner}
+          />
+        </View>
       </View>
-    </View>
-  );
-}
+    );
+  }
+);
 
 export default React.memo(RichDescriptionEditor);
 

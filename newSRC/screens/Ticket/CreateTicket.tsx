@@ -1,6 +1,8 @@
 import {
   ActivityIndicator,
   Image,
+  Keyboard,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
   StyleSheet,
@@ -11,7 +13,7 @@ import {
 } from "react-native";
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useScreenInsets } from "../../utils/screenInsets";
+import { useKeyboardHeight, useScreenInsets } from "../../utils/screenInsets";
 import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view";
 import axios from "axios";
 import { t } from "i18next";
@@ -21,7 +23,9 @@ import SelectionBottomSheet, {
   SheetOption,
 } from "../../Components/SelectionBottomSheet";
 import OptionBottomSheet, { OptionItem } from "../../Components/OptionBottomSheet";
-import RichDescriptionEditor from "../../Components/RichDescriptionEditor";
+import RichDescriptionEditor, {
+  type RichDescriptionEditorHandle,
+} from "../../Components/RichDescriptionEditor";
 import FallBackImage from "../../Components/FallBackImage";
 import { Colors } from "../../utils/colors";
 import { FONTS } from "../../utils/FONTS";
@@ -35,9 +39,11 @@ import { listScreenStyles } from "../../utils/listScreenStyles";
 import { compressImages } from "../../utils/imageCompressor";
 import { getApiErrorMessage } from "../../utils/apiError";
 import {
+  dismissAppKeyboard,
   pickTicketCamera,
   pickTicketDocuments,
   pickTicketGallery,
+  waitForModalSettled,
 } from "../../utils/ticketFilePicker";
 
 const newflow = false;
@@ -199,6 +205,9 @@ export default function CreateTicket() {
   );
   const { setToast } = useContext(RegisterBackContext);
   const { top, footerPadding } = useScreenInsets();
+  const keyboardHeight = useKeyboardHeight();
+  const richEditorRef = useRef<RichDescriptionEditorHandle>(null);
+  const pickingFileRef = useRef(false);
 
   const statusName =
     editItem?.ticket_status_data?.status_name || editItem?.status_name || t("Concept");
@@ -570,42 +579,92 @@ export default function CreateTicket() {
     ]);
   }, []);
 
+  const prepareNativePicker = useCallback(async () => {
+    richEditorRef.current?.blur();
+    dismissAppKeyboard();
+    Keyboard.dismiss();
+    // OptionBottomSheet already waited for Modal close; short settle is enough.
+    await waitForModalSettled();
+  }, []);
+
   const openCamera = useCallback(async () => {
-    const result = await pickTicketCamera();
-    if (result.ok) await appendSelectedFiles(result.assets);
-  }, [appendSelectedFiles]);
+    if (pickingFileRef.current) return;
+    pickingFileRef.current = true;
+    try {
+      await prepareNativePicker();
+      const result = await pickTicketCamera();
+      dismissAppKeyboard();
+      if (result.ok) await appendSelectedFiles(result.assets);
+      else if (result.reason === "permission") {
+        showToast(t("Permission required to access photos"), "error");
+      } else if (result.reason === "error" || result.reason === "unavailable") {
+        showToast(t("Something went wrong"), "error");
+      }
+    } finally {
+      pickingFileRef.current = false;
+      dismissAppKeyboard();
+    }
+  }, [appendSelectedFiles, prepareNativePicker, showToast, t]);
 
   const openGallery = useCallback(async () => {
-    const result = await pickTicketGallery();
-    if (result.ok) await appendSelectedFiles(result.assets);
-  }, [appendSelectedFiles]);
+    if (pickingFileRef.current) return;
+    pickingFileRef.current = true;
+    try {
+      await prepareNativePicker();
+      const result = await pickTicketGallery();
+      dismissAppKeyboard();
+      if (result.ok) await appendSelectedFiles(result.assets);
+      else if (result.reason === "permission") {
+        showToast(t("Permission required to access photos"), "error");
+      } else if (result.reason === "error" || result.reason === "unavailable") {
+        showToast(t("Something went wrong"), "error");
+      }
+    } finally {
+      pickingFileRef.current = false;
+      dismissAppKeyboard();
+    }
+  }, [appendSelectedFiles, prepareNativePicker, showToast, t]);
 
   const openDocument = useCallback(async () => {
-    const result = await pickTicketDocuments();
-    if (result.ok) {
-      await appendSelectedFiles(result.assets);
-      return;
+    if (pickingFileRef.current) return;
+    pickingFileRef.current = true;
+    try {
+      await prepareNativePicker();
+      const result = await pickTicketDocuments();
+      dismissAppKeyboard();
+      if (result.ok) {
+        await appendSelectedFiles(result.assets);
+        return;
+      }
+      if (result.reason === "error") {
+        showToast(t("Something went wrong"), "error");
+      }
+    } finally {
+      pickingFileRef.current = false;
+      dismissAppKeyboard();
     }
-    if (result.reason === "error") {
-      showToast(t("Something went wrong"), "error");
-    }
-  }, [appendSelectedFiles, showToast, t]);
+  }, [appendSelectedFiles, prepareNativePicker, showToast, t]);
 
   const handleFileSelection = useCallback(() => {
-    if (loading) {
+    if (loading || pickingFileRef.current) {
       return;
     }
+    richEditorRef.current?.blur();
+    dismissAppKeyboard();
     setFileSheetVisible(true);
   }, [loading]);
 
   const handleFileOptionConfirm = useCallback(
     (option: OptionItem) => {
+      // OptionBottomSheet already closed + delayed; still blur keyboard before picker.
+      richEditorRef.current?.blur();
+      dismissAppKeyboard();
       if (option.id === "camera") {
-        openCamera();
+        void openCamera();
       } else if (option.id === "gallery") {
-        openGallery();
+        void openGallery();
       } else if (option.id === "files") {
-        openDocument();
+        void openDocument();
       }
     },
     [openCamera, openDocument, openGallery]
@@ -698,13 +757,22 @@ export default function CreateTicket() {
         </View>
       </View>
 
+      <KeyboardAvoidingView
+        style={styles.content}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        keyboardVerticalOffset={Platform.OS === "ios" ? top + 56 : 0}
+      >
       <KeyboardAwareScrollView
         style={styles.content}
-        contentContainerStyle={styles.contentContainer}
+        contentContainerStyle={[
+          styles.contentContainer,
+          keyboardHeight > 0 ? { paddingBottom: keyboardHeight + 24 } : null,
+        ]}
         enableOnAndroid
         enableAutomaticScroll
-        extraScrollHeight={Platform.OS === "ios" ? 20 : 80}
+        extraScrollHeight={Platform.OS === "ios" ? 40 : 80}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
         <FormSelectField
@@ -759,6 +827,7 @@ export default function CreateTicket() {
             <Text style={styles.required}> *</Text>
           </Text>
           <RichDescriptionEditor
+            ref={richEditorRef}
             value={description}
             onChange={(html) => {
               setDescription(html);
@@ -840,10 +909,23 @@ export default function CreateTicket() {
         ) : null}
       </KeyboardAwareScrollView>
 
-      <View style={[styles.footer, { paddingBottom: footerPadding }]}>
+      <View
+        style={[
+          styles.footer,
+          {
+            // Lift footer above keyboard so Create is never tappable "behind" it.
+            marginBottom: keyboardHeight > 0 ? keyboardHeight : 0,
+            paddingBottom: footerPadding,
+          },
+        ]}
+      >
         <TouchableOpacity
           style={[styles.submitBtn, loading && styles.submitBtnDisabled]}
-          onPress={handleSubmit}
+          onPress={() => {
+            richEditorRef.current?.blur();
+            dismissAppKeyboard();
+            handleSubmit();
+          }}
           disabled={loading}
         >
           {loading ? (
@@ -855,6 +937,7 @@ export default function CreateTicket() {
           )}
         </TouchableOpacity>
       </View>
+      </KeyboardAvoidingView>
 
       <SelectionBottomSheet
         visible={activeSheet !== null}

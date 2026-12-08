@@ -3,6 +3,7 @@ import {
   Animated,
   Dimensions,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -81,8 +82,12 @@ function OptionBottomSheet({
 
   const handleSelect = useCallback(
     (item: OptionItem) => {
-      onConfirm(item);
+      // Close Modal first — opening Camera/Gallery while Modal is up freezes iOS.
       onClose();
+      const delayMs = Platform.OS === "ios" ? 420 : 180;
+      setTimeout(() => {
+        onConfirm(item);
+      }, delayMs);
     },
     [onClose, onConfirm]
   );
