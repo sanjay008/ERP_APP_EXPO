@@ -50,6 +50,7 @@ import { LIST_CARD_SHADOW, listScreenStyles } from "../../utils/listScreenStyles
 import { isOpenableAddress, openMapsAddress } from "../../utils/openMaps";
 import { Images } from "../../utils/Images";
 import ProjectFilesSections from "./ProjectFilesSections";
+import ProjectFormsSections from "./ProjectFormsSections";
 
 function formatDisplayDate(dateString?: string) {
   if (!dateString) return "--";
@@ -601,6 +602,8 @@ export default function ProjectDetailsScreen() {
               </SectionCard>
             </>
           ) : null}
+
+          <ProjectFormsSections projectId={params.id || data?.id} />
 
           {canSendMail ? (
             <Pressable

@@ -153,6 +153,10 @@ export const apiConstants = {
   projectRemoveFile: `${baseUrlnew}projects/remove-file`,
   projectTogglePhotoFolderMail: `${baseUrlnew}projects/toggle-photo-folder-mail`,
   projectSendMail: `${baseUrlnew}projects/send-mail`,
+  projectFormList: `${baseUrlnew}project-form/get_project_form`,
+  projectFormSubmissions: `${baseUrlnew}project-form/get_project_form_submission`,
+  projectFormUpdateDocuments: `${baseUrlnew}project-form/update_project_form_documents`,
+  projectFormDeleteDocument: `${baseUrlnew}project-form/delete_project_form_document`,
   allRelationsTabs: `${baseUrlnew}all-relations/tabs`,
   allRelationsList: `${baseUrlnew}all-relations/list`,
 };
