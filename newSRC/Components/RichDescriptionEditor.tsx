@@ -10,11 +10,14 @@ import { FONTS } from "../utils/FONTS";
 
 export type RichDescriptionEditorHandle = {
   blur: () => void;
+  focus: () => void;
 };
 
 type Props = {
   value: string;
   onChange: (html: string) => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
   placeholder?: string;
   error?: boolean;
   disabled?: boolean;
@@ -27,6 +30,8 @@ const RichDescriptionEditor = forwardRef<RichDescriptionEditorHandle, Props>(
     {
       value,
       onChange,
+      onFocus,
+      onBlur,
       placeholder = "Type here...",
       error = false,
       disabled = false,
@@ -37,12 +42,20 @@ const RichDescriptionEditor = forwardRef<RichDescriptionEditorHandle, Props>(
   ) {
     const editorRef = useRef<RichEditor>(null);
     const initializedRef = useRef(false);
+    const editorHeight = compact ? 120 : 140;
 
     useImperativeHandle(ref, () => ({
       blur: () => {
         try {
           editorRef.current?.blurContentEditor();
           editorRef.current?.dismissKeyboard?.();
+        } catch {
+          // ignore
+        }
+      },
+      focus: () => {
+        try {
+          editorRef.current?.focusContentEditor();
         } catch {
           // ignore
         }
@@ -70,18 +83,22 @@ const RichDescriptionEditor = forwardRef<RichDescriptionEditorHandle, Props>(
         <View
           style={[
             styles.editorShell,
-            compact && styles.editorShellCompact,
+            { height: editorHeight },
             error ? styles.editorError : null,
             disabled ? styles.editorDisabled : null,
           ]}
         >
           <RichEditor
             ref={editorRef}
-            scrollEnabled={compact}
+            scrollEnabled
             disabled={disabled}
             initialContentHTML={value || ""}
             placeholder={placeholder}
             onChange={onChange}
+            onFocus={onFocus}
+            onBlur={onBlur}
+            useContainer={false}
+            initialHeight={editorHeight}
             editorStyle={{
               backgroundColor: Colors.white,
               color: Colors.black,
@@ -90,25 +107,24 @@ const RichDescriptionEditor = forwardRef<RichDescriptionEditorHandle, Props>(
               font-family: ${FONTS.OutfitRegular};
               font-size: 14px;
               line-height: 22px;
-              min-height: ${compact ? "100px" : "120px"};
+              min-height: ${editorHeight - 8}px;
               padding: 10px;
               margin: 0;
-              overflow: hidden;
               word-break: break-word;
             `,
               cssText: `
-              body {
+              html, body {
+                height: 100%;
                 margin: 0;
                 padding: 0;
-                overflow: hidden;
                 background-color: ${Colors.white};
               }
               #editor {
-                overflow: hidden;
+                min-height: ${editorHeight - 8}px;
               }
             `,
             }}
-            style={[styles.editorInner, compact && styles.editorInnerCompact]}
+            style={[styles.editorInner, { height: editorHeight }]}
           />
         </View>
 
@@ -146,22 +162,15 @@ const styles = StyleSheet.create({
   },
   editorShell: {
     width: "100%",
-    minHeight: 140,
     borderWidth: 1,
     borderColor: Colors.border,
     borderRadius: 8,
     backgroundColor: Colors.white,
     overflow: "hidden",
   },
-  editorShellCompact: {
-    minHeight: 120,
-  },
   editorInner: {
-    minHeight: 138,
+    width: "100%",
     backgroundColor: Colors.white,
-  },
-  editorInnerCompact: {
-    minHeight: 118,
   },
   editorError: {
     borderColor: Colors.dicline,

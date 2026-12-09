@@ -2,7 +2,6 @@ import {
   ActivityIndicator,
   Image,
   Keyboard,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   StyleSheet,
@@ -15,6 +14,9 @@ import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } 
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useKeyboardHeight, useScreenInsets } from "../../utils/screenInsets";
 import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view";
+
+/** Approx footer chrome (paddingTop + button). Used so scroll content clears the sticky bar. */
+const FOOTER_CONTENT_HEIGHT = 76;
 import axios from "axios";
 import { t } from "i18next";
 import BoxIcon from "../../Components/BoxIcon";
@@ -206,8 +208,26 @@ export default function CreateTicket() {
   const { setToast } = useContext(RegisterBackContext);
   const { top, footerPadding } = useScreenInsets();
   const keyboardHeight = useKeyboardHeight();
+  // Android uses softwareKeyboardLayoutMode: "resize" — window already shrinks; never also lift footer.
+  // iOS: float footer above keyboard without stealing flex height from the form (no giant empty block).
+  const keyboardLift = Platform.OS === "ios" ? keyboardHeight : 0;
+  const footerBottom = keyboardLift;
+  const scrollBottomPad = FOOTER_CONTENT_HEIGHT + footerPadding + 16;
   const richEditorRef = useRef<RichDescriptionEditorHandle>(null);
+  const titleInputRef = useRef<TextInput>(null);
+  const scrollRef = useRef<KeyboardAwareScrollView>(null);
   const pickingFileRef = useRef(false);
+
+  const blurInputs = useCallback(() => {
+    try {
+      titleInputRef.current?.blur();
+      richEditorRef.current?.blur();
+      dismissAppKeyboard();
+      Keyboard.dismiss();
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const statusName =
     editItem?.ticket_status_data?.status_name || editItem?.status_name || t("Concept");
@@ -243,6 +263,14 @@ export default function CreateTicket() {
   const [loading, setLoading] = useState(false);
   const [activeSheet, setActiveSheet] = useState<SheetType>(null);
   const [fileSheetVisible, setFileSheetVisible] = useState(false);
+
+  const openSheet = useCallback(
+    (sheet: Exclude<SheetType, null>) => {
+      blurInputs();
+      setActiveSheet(sheet);
+    },
+    [blurInputs]
+  );
 
   const editItemRef = useRef(editItem);
   editItemRef.current = editItem;
@@ -580,12 +608,10 @@ export default function CreateTicket() {
   }, []);
 
   const prepareNativePicker = useCallback(async () => {
-    richEditorRef.current?.blur();
-    dismissAppKeyboard();
-    Keyboard.dismiss();
+    blurInputs();
     // OptionBottomSheet already waited for Modal close; short settle is enough.
     await waitForModalSettled();
-  }, []);
+  }, [blurInputs]);
 
   const openCamera = useCallback(async () => {
     if (pickingFileRef.current) return;
@@ -649,16 +675,14 @@ export default function CreateTicket() {
     if (loading || pickingFileRef.current) {
       return;
     }
-    richEditorRef.current?.blur();
-    dismissAppKeyboard();
+    blurInputs();
     setFileSheetVisible(true);
-  }, [loading]);
+  }, [blurInputs, loading]);
 
   const handleFileOptionConfirm = useCallback(
     (option: OptionItem) => {
       // OptionBottomSheet already closed + delayed; still blur keyboard before picker.
-      richEditorRef.current?.blur();
-      dismissAppKeyboard();
+      blurInputs();
       if (option.id === "camera") {
         void openCamera();
       } else if (option.id === "gallery") {
@@ -667,7 +691,7 @@ export default function CreateTicket() {
         void openDocument();
       }
     },
-    [openCamera, openDocument, openGallery]
+    [blurInputs, openCamera, openDocument, openGallery]
   );
 
   const removeFile = useCallback((index: number) => {
@@ -757,22 +781,21 @@ export default function CreateTicket() {
         </View>
       </View>
 
-      <KeyboardAvoidingView
-        style={styles.content}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={Platform.OS === "ios" ? top + 56 : 0}
-      >
+      <View style={styles.body}>
       <KeyboardAwareScrollView
+        ref={scrollRef}
         style={styles.content}
         contentContainerStyle={[
           styles.contentContainer,
-          keyboardHeight > 0 ? { paddingBottom: keyboardHeight + 24 } : null,
+          { paddingBottom: scrollBottomPad },
         ]}
         enableOnAndroid
         enableAutomaticScroll
-        extraScrollHeight={Platform.OS === "ios" ? 40 : 80}
+        enableResetScrollToCoords={false}
+        keyboardOpeningTime={Platform.OS === "ios" ? 0 : 250}
+        extraScrollHeight={Platform.OS === "ios" ? 88 : 24}
         keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
+        keyboardDismissMode="interactive"
         showsVerticalScrollIndicator={false}
       >
         <FormSelectField
@@ -780,7 +803,7 @@ export default function CreateTicket() {
           required
           placeholder={t("Select project name")}
           value={selectedProject?.project_name}
-          onPress={() => setActiveSheet("project")}
+          onPress={() => openSheet("project")}
           error={errors.projectName}
           disabled={loading}
         />
@@ -790,7 +813,7 @@ export default function CreateTicket() {
           required
           placeholder={t("Select project type")}
           value={selectedType?.type_name}
-          onPress={() => setActiveSheet("type")}
+          onPress={() => openSheet("type")}
           error={errors.projectType}
           disabled={loading}
         />
@@ -807,11 +830,21 @@ export default function CreateTicket() {
               resizeMode="contain"
             />
             <TextInput
+              ref={titleInputRef}
               style={styles.inputField}
               placeholder={t("Enter ticket title")}
               placeholderTextColor={Colors.placeholder}
               value={ticketTitle}
               editable={!loading}
+              returnKeyType="next"
+              blurOnSubmit={false}
+              onSubmitEditing={() => {
+                try {
+                  richEditorRef.current?.focus?.();
+                } catch {
+                  // ignore
+                }
+              }}
               onChangeText={(text) => {
                 setTicketTitle(text);
                 clearError("ticketTitle");
@@ -832,6 +865,16 @@ export default function CreateTicket() {
             onChange={(html) => {
               setDescription(html);
               clearError("description");
+            }}
+            onFocus={() => {
+              // Keep editor visible above sticky footer + keyboard.
+              setTimeout(() => {
+                try {
+                  scrollRef.current?.scrollToEnd?.({ animated: true });
+                } catch {
+                  // ignore
+                }
+              }, Platform.OS === "ios" ? 80 : 40);
             }}
             placeholder={t("Type here...")}
             error={Boolean(errors.description)}
@@ -854,7 +897,7 @@ export default function CreateTicket() {
               showToast(t("select project"), "error");
               return;
             }
-            setActiveSheet("action");
+            openSheet("action");
           }}
           error={errors.actionBy}
           disabled={loading}
@@ -908,13 +951,13 @@ export default function CreateTicket() {
           </View>
         ) : null}
       </KeyboardAwareScrollView>
+      </View>
 
       <View
         style={[
           styles.footer,
           {
-            // Lift footer above keyboard so Create is never tappable "behind" it.
-            marginBottom: keyboardHeight > 0 ? keyboardHeight : 0,
+            bottom: footerBottom,
             paddingBottom: footerPadding,
           },
         ]}
@@ -922,8 +965,7 @@ export default function CreateTicket() {
         <TouchableOpacity
           style={[styles.submitBtn, loading && styles.submitBtnDisabled]}
           onPress={() => {
-            richEditorRef.current?.blur();
-            dismissAppKeyboard();
+            blurInputs();
             handleSubmit();
           }}
           disabled={loading}
@@ -937,7 +979,6 @@ export default function CreateTicket() {
           )}
         </TouchableOpacity>
       </View>
-      </KeyboardAvoidingView>
 
       <SelectionBottomSheet
         visible={activeSheet !== null}
@@ -947,8 +988,14 @@ export default function CreateTicket() {
         options={sheetConfig?.options || []}
         selectedIds={sheetConfig?.selectedIds || []}
         multiSelect={sheetConfig?.multiSelect || false}
-        onClose={() => setActiveSheet(null)}
-        onConfirm={handleSheetConfirm}
+        onClose={() => {
+          blurInputs();
+          setActiveSheet(null);
+        }}
+        onConfirm={(selected) => {
+          blurInputs();
+          handleSheetConfirm(selected);
+        }}
       />
 
       <OptionBottomSheet
@@ -956,7 +1003,10 @@ export default function CreateTicket() {
         title={t("Select Option")}
         confirmText={t("Select")}
         options={FILE_OPTIONS}
-        onClose={() => setFileSheetVisible(false)}
+        onClose={() => {
+          blurInputs();
+          setFileSheetVisible(false);
+        }}
         onConfirm={handleFileOptionConfirm}
       />
     </View>
@@ -995,6 +1045,10 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.OutfitSemiBold,
     textAlign: "center",
   },
+  body: {
+    flex: 1,
+    minHeight: 0,
+  },
   content: {
     flex: 1,
     paddingHorizontal: 15,
@@ -1002,7 +1056,6 @@ const styles = StyleSheet.create({
   },
   contentContainer: {
     gap: 18,
-    paddingBottom: 30,
   },
   fieldWrapper: {
     gap: 8,
@@ -1023,7 +1076,7 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
     borderRadius: 8,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    minHeight: 50,
     backgroundColor: Colors.white,
   },
   userIcon: {
@@ -1036,7 +1089,9 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: FONTS.OutfitMedium,
     color: Colors.black,
-    padding: 0,
+    paddingVertical: Platform.OS === "ios" ? 14 : 10,
+    paddingHorizontal: 0,
+    margin: 0,
   },
   textArea: {
     borderWidth: 1,
@@ -1145,6 +1200,9 @@ const styles = StyleSheet.create({
     color: Colors.dicline,
   },
   footer: {
+    position: "absolute",
+    left: 0,
+    right: 0,
     paddingHorizontal: 15,
     paddingTop: 12,
     borderTopWidth: 1,
