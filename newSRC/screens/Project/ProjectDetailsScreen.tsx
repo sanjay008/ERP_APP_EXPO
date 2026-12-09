@@ -24,7 +24,6 @@ import {
   fetchProjectDetails,
   fetchProjectFiles,
   fetchProjectRelationOptions,
-  formatProjectBudget,
   projectPersonId,
   sendProjectMail,
   type ProjectActivity,
@@ -430,6 +429,8 @@ export default function ProjectDetailsScreen() {
   };
 
   const headerTitle = data?.project_name || params.title || t("Projects");
+  // Website: Project nr = project id (get_project_details). Read-only.
+  const projectNr = String(data?.id ?? params.id ?? "").trim() || "--";
 
   if (!canReadProjects) {
     return <Redirect href="/(app)/(tabs)/menu" />;
@@ -495,7 +496,7 @@ export default function ProjectDetailsScreen() {
                   </Text>
                 </Pressable>
                 <Text style={styles.summaryBudget}>
-                  {formatProjectBudget(data?.budject, data?.budject_currency_data) || "--"}
+                  {t("Project nr")}: {projectNr}
                 </Text>
               </View>
             </View>
