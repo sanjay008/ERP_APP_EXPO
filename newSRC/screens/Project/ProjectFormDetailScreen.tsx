@@ -1,7 +1,6 @@
 import React, { useCallback, useContext, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Image,
   Linking,
   Pressable,
   ScrollView,
@@ -9,22 +8,27 @@ import {
   Text,
   View,
 } from "react-native";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { Ionicons } from "@expo/vector-icons";
 import ScreenHeader from "../../Components/ScreenHeader";
 import ProjectFormWebModal from "../../Components/ProjectFormWebModal";
 import { RegisterBackContext } from "../../constants/GoBackContext";
+import { useAppData } from "../../context/AppDataContext";
 import {
   fetchProjectFormSubmissions,
   fetchProjectFormTypes,
+  getSubmissionDetailRows,
+  getSubmissionDisplayTitle,
   getSubmissionPdfUrl,
   resolveProjectFormEditUrl,
+  sendProjectFormMail,
+  type ProjectFormDetailField,
   type ProjectFormSubmission,
   type ProjectFormType,
 } from "../../services/projectFormService";
-import { getDropboxDirectLink } from "../../services/eventService";
 import { parseApiError } from "../../utils/apiError";
+import { hasPermission } from "../../utils/permissionFlags";
 import { useScreenInsets } from "../../utils/screenInsets";
 import { AppColors } from "../../utils/theme";
 import { FONTS } from "../../utils/FONTS";
@@ -35,19 +39,30 @@ function firstParam(value?: string | string[]) {
   return Array.isArray(value) ? value[0] : value;
 }
 
-function DetailRow({ label, value }: { label: string; value?: string | number | null }) {
-  // PROJECTS always renders the row (empty string when missing)
+const DETAIL_LABELS: Record<ProjectFormDetailField, string> = {
+  title: "Title",
+  project_date: "Project date",
+  project_time: "Project time",
+  employee_name: "Employee name",
+  employee_email: "Employee email",
+  project_link: "Project link",
+  clutch_link: "Clutch link",
+  coupling_covers: "Coupling covers",
+  installed_instruction: "Installed instruction",
+};
+
+function DetailRow({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.detailRow}>
       <Text style={styles.detailLabel}>{label}</Text>
-      <Text style={styles.detailValue}>{value == null || value === "" ? "" : String(value)}</Text>
+      <Text style={styles.detailValue}>{value}</Text>
     </View>
   );
 }
 
 export default function ProjectFormDetailScreen() {
   const { t } = useTranslation();
-  const router = useRouter();
+  const { permissions } = useAppData();
   const { top, scrollPadding } = useScreenInsets();
   const { setToast } = useContext(RegisterBackContext);
   const params = useLocalSearchParams<{
@@ -58,6 +73,9 @@ export default function ProjectFormDetailScreen() {
 
   const projectId = firstParam(params.projectId) || "";
   const submissionId = firstParam(params.submissionId) || "";
+  const canSendMail =
+    hasPermission(permissions, "project_send_mail_mobile", "create") ||
+    hasPermission(permissions, "project_mobile", "update");
 
   const initialItem = useMemo(() => {
     try {
@@ -73,6 +91,7 @@ export default function ProjectFormDetailScreen() {
   const [formTypes, setFormTypes] = useState<ProjectFormType[]>([]);
   const [loading, setLoading] = useState(!initialItem);
   const [webUrl, setWebUrl] = useState<string | null>(null);
+  const [mailBusy, setMailBusy] = useState(false);
   const loadedOnce = useRef(Boolean(initialItem));
 
   const refresh = useCallback(
@@ -110,12 +129,10 @@ export default function ProjectFormDetailScreen() {
   );
 
   const title =
-    item?.details?.title || item?.form_name || t("Form details");
+    (item ? getSubmissionDisplayTitle(item) : "") || t("Form details");
+  const pdfUrl = item ? getSubmissionPdfUrl(item) : "";
+  const detailRows = item ? getSubmissionDetailRows(item) : [];
 
-  // PROJECTS details panel shows photo_link_images as Documents
-  const photos = item?.photo_link_images || [];
-
-  /** Same as PROJECTS HandleEditWevView / openFormEdit */
   const openEdit = async () => {
     if (!item || !projectId) return;
     try {
@@ -141,9 +158,7 @@ export default function ProjectFormDetailScreen() {
   };
 
   const openPdf = async () => {
-    if (!item) return;
-    const pdf = getSubmissionPdfUrl(item);
-    if (!pdf) {
+    if (!pdfUrl) {
       setToast({
         top: 45,
         text: t("PDF not available"),
@@ -153,7 +168,7 @@ export default function ProjectFormDetailScreen() {
       return;
     }
     try {
-      await Linking.openURL(pdf);
+      await Linking.openURL(pdfUrl);
     } catch {
       setToast({
         top: 45,
@@ -164,13 +179,26 @@ export default function ProjectFormDetailScreen() {
     }
   };
 
-  const openImage = async (uri?: string) => {
-    const link = getDropboxDirectLink(uri || "") || uri;
-    if (!link) return;
+  const sendMail = async () => {
+    if (!item || !projectId || mailBusy) return;
     try {
-      await Linking.openURL(link);
-    } catch {
-      // ignore
+      setMailBusy(true);
+      const response = await sendProjectFormMail(projectId, item.id);
+      setToast({
+        top: 45,
+        text: response.message || t("Mail sent"),
+        type: "success",
+        visible: true,
+      });
+    } catch (error) {
+      setToast({
+        top: 45,
+        text: parseApiError(error, t("Something went wrong")).message,
+        type: "error",
+        visible: true,
+      });
+    } finally {
+      setMailBusy(false);
     }
   };
 
@@ -208,29 +236,11 @@ export default function ProjectFormDetailScreen() {
               ) : null}
             </View>
             <Text style={styles.heroTitle}>{title}</Text>
-            {item.date ? <Text style={styles.heroDate}>{item.date}</Text> : null}
-          </View>
-
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>{t("Details")}</Text>
-            <DetailRow label={t("FormId")} value={String(item.form_id ?? "")} />
-            <DetailRow
-              label={t("Title")}
-              value={item.details?.title || item.form_name}
-            />
-            <DetailRow
-              label={t("Ins. Type")}
-              value={item.details?.inpsection_type}
-            />
-            <DetailRow
-              label={t("Ins. Space")}
-              value={item.details?.inpsection_space}
-            />
-            <DetailRow
-              label={t("Inpsection Description")}
-              value={item.details?.inspection_description}
-            />
-            <DetailRow label={t("Date")} value={item.date} />
+            {item.details?.project_date || item.date ? (
+              <Text style={styles.heroDate}>
+                {item.details?.project_date || item.date}
+              </Text>
+            ) : null}
           </View>
 
           <View style={styles.actions}>
@@ -238,45 +248,55 @@ export default function ProjectFormDetailScreen() {
               <Ionicons name="create-outline" size={18} color={AppColors.white} />
               <Text style={styles.primaryBtnText}>{t("Edit form")}</Text>
             </Pressable>
-            {getSubmissionPdfUrl(item) ? (
-              <Pressable style={styles.secondaryBtn} onPress={() => void openPdf()}>
-                <Ionicons name="document-outline" size={18} color={AppColors.primary} />
-                <Text style={styles.secondaryBtnText}>{t("Open PDF")}</Text>
+            <Pressable
+              style={[styles.secondaryBtn, !pdfUrl && styles.btnDisabled]}
+              onPress={() => void openPdf()}
+              disabled={!pdfUrl}
+            >
+              <Ionicons
+                name="document-outline"
+                size={18}
+                color={pdfUrl ? AppColors.primary : AppColors.subtitle}
+              />
+              <Text
+                style={[
+                  styles.secondaryBtnText,
+                  !pdfUrl && styles.secondaryBtnTextDisabled,
+                ]}
+              >
+                {t("Open PDF")}
+              </Text>
+            </Pressable>
+            {canSendMail ? (
+              <Pressable
+                style={[styles.mailBtn, mailBusy && styles.mailBtnDisabled]}
+                onPress={() => void sendMail()}
+                disabled={mailBusy}
+              >
+                {mailBusy ? (
+                  <ActivityIndicator color={AppColors.white} />
+                ) : (
+                  <>
+                    <Ionicons name="mail-outline" size={18} color={AppColors.white} />
+                    <Text style={styles.mailBtnText}>{t("Send mail")}</Text>
+                  </>
+                )}
               </Pressable>
             ) : null}
           </View>
 
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>{t("Documents")}</Text>
-            {photos.length === 0 ? (
+            <Text style={styles.cardTitle}>{t("Details")}</Text>
+            {detailRows.length === 0 ? (
               <Text style={styles.emptyDocs}>{t("No Data")}</Text>
             ) : (
-              <View style={styles.photoGrid}>
-                {photos.map((doc, index) => {
-                  const uri =
-                    getDropboxDirectLink(String(doc.shared_link || "")) ||
-                    String(doc.shared_link || "");
-                  return (
-                    <Pressable
-                      key={`doc-${doc.id ?? index}`}
-                      style={styles.photoCell}
-                      onPress={() => void openImage(uri)}
-                    >
-                      {uri ? (
-                        <Image source={{ uri }} style={styles.photo} />
-                      ) : (
-                        <View style={styles.photoFallback}>
-                          <Ionicons
-                            name="image-outline"
-                            size={20}
-                            color={AppColors.subtitle}
-                          />
-                        </View>
-                      )}
-                    </Pressable>
-                  );
-                })}
-              </View>
+              detailRows.map((row) => (
+                <DetailRow
+                  key={row.key}
+                  label={t(DETAIL_LABELS[row.key])}
+                  value={row.value}
+                />
+              ))
             )}
           </View>
         </ScrollView>
@@ -414,35 +434,38 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 8,
   },
+  btnDisabled: {
+    borderColor: "#D5DCE5",
+    backgroundColor: "#F5F7FA",
+  },
   secondaryBtnText: {
     fontFamily: FONTS.LexendSemiBold,
     fontSize: 14,
     color: AppColors.primary,
   },
+  secondaryBtnTextDisabled: {
+    color: AppColors.subtitle,
+  },
+  mailBtn: {
+    minHeight: 50,
+    borderRadius: 10,
+    backgroundColor: "#E91E8C",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  mailBtnDisabled: {
+    opacity: 0.7,
+  },
+  mailBtnText: {
+    fontFamily: FONTS.LexendSemiBold,
+    fontSize: 15,
+    color: AppColors.white,
+  },
   emptyDocs: {
     fontFamily: FONTS.LexendRegular,
     fontSize: 13,
     color: AppColors.subtitle,
-  },
-  photoGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 10,
-  },
-  photoCell: {
-    width: 72,
-    height: 72,
-    borderRadius: 8,
-    overflow: "hidden",
-    backgroundColor: CONNECTION_UI.surface,
-  },
-  photo: {
-    width: "100%",
-    height: "100%",
-  },
-  photoFallback: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
   },
 });

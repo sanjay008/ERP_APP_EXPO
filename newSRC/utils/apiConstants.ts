@@ -157,6 +157,8 @@ export const apiConstants = {
   projectFormSubmissions: `${baseUrlnew}project-form/get_project_form_submission`,
   projectFormUpdateDocuments: `${baseUrlnew}project-form/update_project_form_documents`,
   projectFormDeleteDocument: `${baseUrlnew}project-form/delete_project_form_document`,
+  /** Mobile wrapper (web route projects_forms/{id}/send-mail is not under /api) */
+  projectFormSendMail: `${baseUrlnew}project-form/send-mail`,
   allRelationsTabs: `${baseUrlnew}all-relations/tabs`,
   allRelationsList: `${baseUrlnew}all-relations/list`,
 };

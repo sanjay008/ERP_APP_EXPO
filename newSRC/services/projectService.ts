@@ -778,16 +778,26 @@ export async function togglePhotoFolderMail(
   };
 }
 
+export type SendProjectMailOptions = {
+  /**
+   * Formulier submission id — same field website/APK use so backend can
+   * include the form PDF with photos (form PDF as combined page).
+   */
+  formAnswerSheetId?: string | number | null;
+};
+
 export async function sendProjectMail(
   projectId: string | number,
   contactRelatieId: string | number,
-  documentIds: Array<string | number>
+  documentIds: Array<string | number>,
+  options?: SendProjectMailOptions
 ) {
   if (!documentIds.length) {
     throw toAppApiError({ message: "No document selected" });
   }
 
   const ctx = await getUserContext();
+  const formAnswerSheetId = options?.formAnswerSheetId;
   const response = await ApiService(apiConstants.projectSendMail, {
     includeToken: true,
     customData: {
@@ -797,6 +807,13 @@ export async function sendProjectMail(
       project_id: projectId,
       contact_relatie_id: contactRelatieId,
       "document_ids[]": documentIds,
+      // Backend combines form PDF + selected photos when this is set.
+      ...(formAnswerSheetId != null && formAnswerSheetId !== ""
+        ? {
+            project_form_answer_sheet_id: formAnswerSheetId,
+            form_answer_sheet_id: formAnswerSheetId,
+          }
+        : {}),
     },
   });
 

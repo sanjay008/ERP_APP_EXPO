@@ -26,23 +26,53 @@ export type ProjectFormDocument = {
   project_form_id?: string | number;
 };
 
+/** DC / form answer details — keep full raw; UI picks known fields. */
+export type ProjectFormDetails = {
+  title?: string;
+  project_date?: string;
+  project_time?: string;
+  employee_name?: string;
+  employee_email?: string;
+  project_link?: string;
+  clutch_link?: string;
+  coupling_covers?: string;
+  installed_instruction?: string;
+  pdf_path?: string;
+  inpsection_type?: string;
+  inpsection_space?: string;
+  inspection_description?: string;
+  [key: string]: unknown;
+};
+
 export type ProjectFormSubmission = {
   id: string | number;
   form_id?: string | number;
   form_name?: string;
+  /** Top-level title fallback when details.title missing */
+  title?: string;
   date?: string;
-  details?: {
-    title?: string;
-    inpsection_type?: string;
-    inpsection_space?: string;
-    inspection_description?: string;
-  };
+  details?: ProjectFormDetails;
   photo_link_images?: ProjectFormDocument[];
   photo_painted_images?: ProjectFormDocument[];
   pdf_path?: string;
   pdf_url?: string;
   raw?: Record<string, any>;
 };
+
+/** Detail rows to show (skip pdf_path / empty / internal keys). */
+export const PROJECT_FORM_DETAIL_FIELDS = [
+  "title",
+  "project_date",
+  "project_time",
+  "employee_name",
+  "employee_email",
+  "project_link",
+  "clutch_link",
+  "coupling_covers",
+  "installed_instruction",
+] as const;
+
+export type ProjectFormDetailField = (typeof PROJECT_FORM_DETAIL_FIELDS)[number];
 
 /** Avoid expo-router mangling long form URLs — stash before navigate. */
 let pendingFormWebUrl: string | null = null;
@@ -198,25 +228,25 @@ function normalizeFormType(
 function normalizeSubmission(raw: unknown): ProjectFormSubmission | null {
   const item = asRecord(raw);
   if (!item || item.id == null || item.id === "") return null;
-  const details = asRecord(item.details) || undefined;
+  const detailsRaw = asRecord(item.details);
+  const details: ProjectFormDetails | undefined = detailsRaw
+    ? { ...detailsRaw }
+    : undefined;
+  if (details) {
+    for (const key of Object.keys(details)) {
+      const value = details[key];
+      if (value != null && typeof value !== "object") {
+        details[key] = String(value);
+      }
+    }
+  }
   return {
     id: item.id,
     form_id: item.form_id,
     form_name: item.form_name != null ? String(item.form_name) : undefined,
+    title: item.title != null ? String(item.title) : undefined,
     date: item.date != null ? String(item.date) : undefined,
-    details: details
-      ? {
-          title: details.title != null ? String(details.title) : undefined,
-          inpsection_type:
-            details.inpsection_type != null ? String(details.inpsection_type) : undefined,
-          inpsection_space:
-            details.inpsection_space != null ? String(details.inpsection_space) : undefined,
-          inspection_description:
-            details.inspection_description != null
-              ? String(details.inspection_description)
-              : undefined,
-        }
-      : undefined,
+    details,
     photo_link_images: Array.isArray(item.photo_link_images) ? item.photo_link_images : [],
     photo_painted_images: Array.isArray(item.photo_painted_images)
       ? item.photo_painted_images
@@ -225,6 +255,46 @@ function normalizeSubmission(raw: unknown): ProjectFormSubmission | null {
     pdf_url: item.pdf_url != null ? String(item.pdf_url) : undefined,
     raw: item,
   };
+}
+
+/** List name: details.title → title → form_name */
+export function getSubmissionDisplayTitle(item: ProjectFormSubmission) {
+  const fromDetails = String(item.details?.title ?? "").trim();
+  if (fromDetails) return fromDetails;
+  const fromTitle = String(item.title ?? "").trim();
+  if (fromTitle) return fromTitle;
+  const fromName = String(item.form_name ?? "").trim();
+  if (fromName) return fromName;
+  return "";
+}
+
+/** PDF: prefer details.pdf_path (https), then top-level pdf fields. */
+export function getSubmissionPdfUrl(item: ProjectFormSubmission) {
+  const candidates = [
+    item.details?.pdf_path,
+    item.pdf_path,
+    item.pdf_url,
+    item.raw?.details?.pdf_path,
+    item.raw?.pdf_path,
+    item.raw?.pdf_url,
+  ];
+  for (const value of candidates) {
+    const raw = String(value ?? "").trim();
+    if (raw && /^https?:\/\//i.test(raw)) return raw;
+  }
+  return "";
+}
+
+/** Detail rows from details — skip empty / internal keys. */
+export function getSubmissionDetailRows(item: ProjectFormSubmission) {
+  const details = item.details || {};
+  const rows: Array<{ key: ProjectFormDetailField; value: string }> = [];
+  for (const key of PROJECT_FORM_DETAIL_FIELDS) {
+    const value = String(details[key] ?? "").trim();
+    if (!value) continue;
+    rows.push({ key, value });
+  }
+  return rows;
 }
 
 /** PROJECTS create: `${web_view_url}/${formId}/${projectId}` */
@@ -332,9 +402,25 @@ export async function fetchProjectFormSubmissions(projectId: string | number) {
     .filter((item): item is ProjectFormSubmission => Boolean(item));
 }
 
-export function getSubmissionPdfUrl(item: ProjectFormSubmission) {
-  const raw = String(item.pdf_url || item.pdf_path || "").trim();
-  return raw && /^https?:\/\//i.test(raw) ? raw : "";
+/** Direct send — POST project-form/send-mail + project_form_id (no contact picker). */
+export async function sendProjectFormMail(
+  projectId: string | number,
+  submissionId: string | number
+) {
+  const auth = await getAuthPayload(projectId);
+  const axiosRes = await apiClient.post(
+    apiConstants.projectFormSendMail,
+    toProjectFormData({
+      ...auth,
+      project_id: String(projectId ?? ""),
+      project_form_id: String(submissionId ?? ""),
+    })
+  );
+  const response = unwrapApiBody(axiosRes.data);
+  if (!response?.status) {
+    throw toAppApiError(response);
+  }
+  return response;
 }
 
 export function describeMissingFormUrl(form: ProjectFormType) {

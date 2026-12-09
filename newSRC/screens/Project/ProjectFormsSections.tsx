@@ -1,6 +1,7 @@
 import React, { useCallback, useContext, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Linking,
   Pressable,
   StyleSheet,
   Text,
@@ -17,8 +18,11 @@ import {
   describeMissingFormUrl,
   fetchProjectFormSubmissions,
   fetchProjectFormTypes,
+  getSubmissionDisplayTitle,
+  getSubmissionPdfUrl,
   isFormTypeEnabled,
   resolveProjectFormCreateUrl,
+  sendProjectFormMail,
   type ProjectFormSubmission,
   type ProjectFormType,
 } from "../../services/projectFormService";
@@ -46,12 +50,16 @@ export default function ProjectFormsSections({ projectId }: Props) {
   const canCreate =
     hasPermission(permissions, "project_mobile", "update") ||
     hasPermission(permissions, "project_mobile", "create");
+  const canSendMail =
+    hasPermission(permissions, "project_send_mail_mobile", "create") ||
+    hasPermission(permissions, "project_mobile", "update");
 
   const [formTypes, setFormTypes] = useState<ProjectFormType[]>([]);
   const [submissions, setSubmissions] = useState<ProjectFormSubmission[]>([]);
   const [loading, setLoading] = useState(true);
   const [webUrl, setWebUrl] = useState<string | null>(null);
   const [webTitle, setWebTitle] = useState("");
+  const [mailBusyId, setMailBusyId] = useState<string | null>(null);
 
   const enabledTypes = useMemo(
     () => formTypes.filter(isFormTypeEnabled),
@@ -92,7 +100,6 @@ export default function ProjectFormsSections({ projectId }: Props) {
     }, [load])
   );
 
-  /** Same as PROJECTS handleMenuPress / handleFabMenuPress */
   const openCreate = async (form: ProjectFormType) => {
     if (!projectId) return;
     try {
@@ -131,6 +138,54 @@ export default function ProjectFormsSections({ projectId }: Props) {
     });
   };
 
+  const openPdf = async (item: ProjectFormSubmission) => {
+    const pdf = getSubmissionPdfUrl(item);
+    if (!pdf) {
+      setToast({
+        top: 45,
+        text: t("PDF not available"),
+        type: "error",
+        visible: true,
+      });
+      return;
+    }
+    try {
+      await Linking.openURL(pdf);
+    } catch {
+      setToast({
+        top: 45,
+        text: t("Something went wrong"),
+        type: "error",
+        visible: true,
+      });
+    }
+  };
+
+  /** Direct send — project-form/send-mail + project_form_id (no contact picker). */
+  const sendMail = async (item: ProjectFormSubmission) => {
+    if (!projectId || mailBusyId) return;
+    const idKey = String(item.id);
+    try {
+      setMailBusyId(idKey);
+      const response = await sendProjectFormMail(projectId, item.id);
+      setToast({
+        top: 45,
+        text: response.message || t("Mail sent"),
+        type: "success",
+        visible: true,
+      });
+    } catch (error) {
+      setToast({
+        top: 45,
+        text: parseApiError(error, t("Something went wrong")).message,
+        type: "error",
+        visible: true,
+      });
+    } finally {
+      setMailBusyId(null);
+    }
+  };
+
   if (!canRead) return null;
 
   return (
@@ -148,7 +203,7 @@ export default function ProjectFormsSections({ projectId }: Props) {
             <Pressable
               key={String(form.id)}
               style={styles.createBtnPress}
-                  onPress={() => void openCreate(form)}
+              onPress={() => void openCreate(form)}
             >
               <LinearGradient
                 colors={["#5B8DEF", "#3D6FD8"]}
@@ -183,15 +238,17 @@ export default function ProjectFormsSections({ projectId }: Props) {
           </View>
         ) : (
           submissions.map((item, index) => {
-            // PROJECTS table: ID | Name | Ins. Type | Ins. Space | Date
-            const name = item.form_name || item.details?.title || `${t("Form")} #${item.id}`;
+            const name =
+              getSubmissionDisplayTitle(item) || `${t("Form")} #${item.id}`;
             const meta = [
-              item.details?.inpsection_type,
-              item.details?.inpsection_space,
+              item.details?.project_date,
+              item.details?.employee_name,
               item.date,
             ]
               .filter(Boolean)
               .join(" · ");
+            const pdfUrl = getSubmissionPdfUrl(item);
+            const sending = mailBusyId === String(item.id);
             return (
               <Pressable
                 key={String(item.id)}
@@ -211,7 +268,40 @@ export default function ProjectFormsSections({ projectId }: Props) {
                     </Text>
                   ) : null}
                 </View>
-                <Ionicons name="chevron-forward" size={18} color={AppColors.subtitle} />
+                <View style={styles.rowActions}>
+                  <Pressable
+                    style={[styles.actionBtn, !pdfUrl && styles.actionBtnDisabled]}
+                    hitSlop={8}
+                    disabled={!pdfUrl}
+                    onPress={(event) => {
+                      event.stopPropagation?.();
+                      void openPdf(item);
+                    }}
+                  >
+                    <Ionicons
+                      name="document-outline"
+                      size={18}
+                      color={pdfUrl ? AppColors.primary : AppColors.subtitle}
+                    />
+                  </Pressable>
+                  {canSendMail ? (
+                    <Pressable
+                      style={styles.actionBtn}
+                      hitSlop={8}
+                      disabled={Boolean(mailBusyId)}
+                      onPress={(event) => {
+                        event.stopPropagation?.();
+                        void sendMail(item);
+                      }}
+                    >
+                      {sending ? (
+                        <ActivityIndicator size="small" color="#E91E8C" />
+                      ) : (
+                        <Ionicons name="mail-outline" size={18} color="#E91E8C" />
+                      )}
+                    </Pressable>
+                  ) : null}
+                </View>
               </Pressable>
             );
           })
@@ -225,7 +315,6 @@ export default function ProjectFormsSections({ projectId }: Props) {
         onClose={() => {
           setWebUrl(null);
           setWebTitle("");
-          // PROJECTS refreshes submissions after WebView close
           void load(true);
         }}
       />
@@ -367,5 +456,21 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.LexendRegular,
     fontSize: 12,
     color: AppColors.subtitle,
+  },
+  rowActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  actionBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#F3F6FB",
+  },
+  actionBtnDisabled: {
+    opacity: 0.45,
   },
 });
