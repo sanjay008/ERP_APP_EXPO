@@ -63,6 +63,7 @@ export default function ProjectSendMailPhotosSheet({
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<Array<string | number>>([]);
 
+  // Client: only folders with Mail switch ON are eligible for mail.
   const groups = useMemo<PhotoGroup[]>(() => {
     if (!files) return [];
     const includeByFolder = folderIncludeMap(files);
@@ -70,6 +71,7 @@ export default function ProjectSendMailPhotosSheet({
 
     files.photos.forEach((photo) => {
       const name = projectFolderName(photo) || t("Photos");
+      if (includeByFolder[name] !== true) return;
       const list = map.get(name) ?? [];
       list.push(photo);
       map.set(name, list);
@@ -77,7 +79,7 @@ export default function ProjectSendMailPhotosSheet({
 
     return Array.from(map.entries()).map(([folderName, photos]) => ({
       folderName,
-      includeInMail: includeByFolder[folderName] === true,
+      includeInMail: true,
       photos,
     }));
   }, [files, t]);
@@ -85,13 +87,13 @@ export default function ProjectSendMailPhotosSheet({
   useEffect(() => {
     if (!visible || !files) return;
     setSearch("");
-    const includeByFolder = folderIncludeMap(files);
-    const preselected = files.photos
-      .filter((photo) => includeByFolder[projectFolderName(photo) || t("Photos")] === true)
+    // Pre-check every photo from switch-ON folders.
+    const preselected = groups
+      .flatMap((group) => group.photos)
       .map((photo) => projectFileId(photo))
       .filter((id): id is string | number => id != null && id !== "");
     setSelectedIds(preselected);
-  }, [visible, files, t]);
+  }, [visible, files, groups]);
 
   const filteredGroups = useMemo(() => {
     const query = search.trim().toLowerCase();

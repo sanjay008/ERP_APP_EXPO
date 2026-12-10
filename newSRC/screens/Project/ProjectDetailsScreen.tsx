@@ -21,6 +21,7 @@ import { useApiErrorState } from "../../hooks/useApiErrorState";
 import { hasPermission } from "../../utils/permissionFlags";
 import {
   addProjectRelation,
+  collectIncludeInMailPhotoIds,
   fetchProjectDetails,
   fetchProjectFiles,
   fetchProjectRelationOptions,
@@ -363,7 +364,8 @@ export default function ProjectDetailsScreen() {
       setMailContactId(contactId);
       // Fresh files so latest folder include_in_mail (after toggles) is used.
       const files = await fetchProjectFiles(params.id);
-      if (!files.photos.length) {
+      const mailPhotoIds = collectIncludeInMailPhotoIds(files);
+      if (!mailPhotoIds.length) {
         setToast({
           top: 45,
           text: t("No photos"),
@@ -496,28 +498,32 @@ export default function ProjectDetailsScreen() {
                   </Text>
                 </Pressable>
                 <Text style={styles.summaryBudget}>
-                  {t("Project nr")}: {projectNr}
+                  {data?.budject != null && String(data.budject).trim() !== ""
+                    ? `${data?.budject_currency_data?.symbol || ""}${data.budject}`
+                    : "--"}
                 </Text>
               </View>
             </View>
 
             <View style={styles.summaryFooter}>
               <View style={styles.labelWrap}>
-                {data?.project_labels_data_api?.length ? (
-                  data.project_labels_data_api.map((label, index) => (
-                    <View
-                      key={`${label.labels}-${index}`}
-                      style={[
-                        styles.labelChip,
-                        { backgroundColor: label.color_code || "#E7F7E8" },
-                      ]}
-                    >
-                      <Text style={styles.labelChipText}>{label.labels || "--"}</Text>
-                    </View>
-                  ))
-                ) : (
-                  <Text style={styles.emptyMeta}>--</Text>
-                )}
+                {/* Client: Project nr sits left of date (where empty -- was). */}
+                <Text style={styles.summaryProjectNr}>
+                  {t("Project nr")}: {projectNr}
+                </Text>
+                {data?.project_labels_data_api?.length
+                  ? data.project_labels_data_api.map((label, index) => (
+                      <View
+                        key={`${label.labels}-${index}`}
+                        style={[
+                          styles.labelChip,
+                          { backgroundColor: label.color_code || "#E7F7E8" },
+                        ]}
+                      >
+                        <Text style={styles.labelChipText}>{label.labels || "--"}</Text>
+                      </View>
+                    ))
+                  : null}
               </View>
               <Text style={styles.summaryDate}>{formatDisplayDate(data?.deadline)}</Text>
             </View>
@@ -793,6 +799,11 @@ const styles = StyleSheet.create({
   summaryBudget: {
     fontFamily: FONTS.LexendSemiBold,
     fontSize: 15,
+    color: AppColors.black,
+  },
+  summaryProjectNr: {
+    fontFamily: FONTS.LexendSemiBold,
+    fontSize: 13,
     color: AppColors.black,
   },
   summaryAddress: {

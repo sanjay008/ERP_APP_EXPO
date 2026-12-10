@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import SelectionBottomSheet, { type SheetOption } from "./SelectionBottomSheet";
 import ProjectSendMailPhotosSheet from "./ProjectSendMailPhotosSheet";
 import {
+  collectIncludeInMailPhotoIds,
   fetchProjectDetails,
   fetchProjectFiles,
   projectPersonId,
@@ -121,7 +122,7 @@ export default function ProjectFormMailFlow({
       setBusy(true);
       setMailContactId(contactId);
       const files = await fetchProjectFiles(projectId);
-      if (!files.photos.length) {
+      if (!collectIncludeInMailPhotoIds(files).length) {
         setToast({
           top: 45,
           text: t("No photos"),

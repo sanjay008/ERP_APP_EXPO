@@ -2,6 +2,10 @@ import apiClient from "../utils/client";
 import apiConstants from "../utils/apiConstants";
 import { toAppApiError, isEmptyListResponse } from "../utils/apiError";
 import { getData } from "../utils/storeData";
+import {
+  collectIncludeInMailPhotoIds,
+  fetchProjectFiles,
+} from "./projectService";
 
 /**
  * Match ERP-PORTAAL-PROJECTS-EXPO:
@@ -207,6 +211,21 @@ export function isFormTypeEnabled(item: ProjectFormType) {
   return Number(item.enable_disable) === 1;
 }
 
+/**
+ * Client display names for create buttons (API may still send short codes).
+ * e.g. DC → Spanningsrail
+ */
+const FORM_TYPE_DISPLAY_NAMES: Record<string, string> = {
+  dc: "Spanningsrail",
+};
+
+export function getFormTypeDisplayName(form: ProjectFormType | { name?: string }) {
+  const raw = String(form?.name ?? "").trim();
+  if (!raw) return "";
+  const mapped = FORM_TYPE_DISPLAY_NAMES[raw.toLowerCase()];
+  return mapped || raw;
+}
+
 function normalizeFormType(
   raw: unknown,
   sharedWebViewUrl?: string
@@ -338,11 +357,21 @@ function unwrapApiBody(responseData: unknown): {
 }
 
 /** PROJECTS client posts multipart FormData (null → ""). */
-function toProjectFormData(fields: Record<string, string>) {
+function toProjectFormData(
+  fields: Record<string, string>,
+  listFields?: Record<string, Array<string | number>>
+) {
   const form = new FormData();
   Object.entries(fields).forEach(([key, value]) => {
     form.append(key, value == null ? "" : String(value));
   });
+  if (listFields) {
+    Object.entries(listFields).forEach(([key, values]) => {
+      values.forEach((value) => {
+        form.append(key, String(value));
+      });
+    });
+  }
   return form;
 }
 
@@ -402,19 +431,29 @@ export async function fetchProjectFormSubmissions(projectId: string | number) {
     .filter((item): item is ProjectFormSubmission => Boolean(item));
 }
 
-/** Direct send — POST project-form/send-mail + project_form_id (no contact picker). */
+/**
+ * Direct send — POST project-form/send-mail + project_form_id.
+ * Client: only attach photos from Foto's folders with Mail switch ON.
+ */
 export async function sendProjectFormMail(
   projectId: string | number,
   submissionId: string | number
 ) {
   const auth = await getAuthPayload(projectId);
+  // Fresh files so latest folder include_in_mail toggles apply.
+  const files = await fetchProjectFiles(projectId);
+  const photoIds = collectIncludeInMailPhotoIds(files);
+
   const axiosRes = await apiClient.post(
     apiConstants.projectFormSendMail,
-    toProjectFormData({
-      ...auth,
-      project_id: String(projectId ?? ""),
-      project_form_id: String(submissionId ?? ""),
-    })
+    toProjectFormData(
+      {
+        ...auth,
+        project_id: String(projectId ?? ""),
+        project_form_id: String(submissionId ?? ""),
+      },
+      photoIds.length ? { "document_ids[]": photoIds } : undefined
+    )
   );
   const response = unwrapApiBody(axiosRes.data);
   if (!response?.status) {

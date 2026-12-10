@@ -18,6 +18,7 @@ import {
   describeMissingFormUrl,
   fetchProjectFormSubmissions,
   fetchProjectFormTypes,
+  getFormTypeDisplayName,
   getSubmissionDisplayTitle,
   getSubmissionPdfUrl,
   isFormTypeEnabled,
@@ -114,7 +115,7 @@ export default function ProjectFormsSections({ projectId }: Props) {
         });
         return;
       }
-      setWebTitle(`+ ${form.name}`);
+      setWebTitle(`+ ${getFormTypeDisplayName(form)}`);
       setWebUrl(url);
     } catch (error) {
       setToast({
@@ -161,7 +162,7 @@ export default function ProjectFormsSections({ projectId }: Props) {
     }
   };
 
-  /** Direct send — project-form/send-mail + project_form_id (no contact picker). */
+  /** Direct send — form mail + photos only from Mail-switch ON folders. */
   const sendMail = async (item: ProjectFormSubmission) => {
     if (!projectId || mailBusyId) return;
     const idKey = String(item.id);
@@ -213,7 +214,7 @@ export default function ProjectFormsSections({ projectId }: Props) {
               >
                 <Ionicons name="add" size={18} color={AppColors.white} />
                 <Text style={styles.createBtnText} numberOfLines={1}>
-                  {form.name}
+                  {t(getFormTypeDisplayName(form))}
                 </Text>
               </LinearGradient>
             </Pressable>

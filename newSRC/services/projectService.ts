@@ -576,6 +576,21 @@ export function folderIncludeMap(data: ProjectFilesData): Record<string, boolean
   return map;
 }
 
+/** Photo ids from folders with Mail switch ON (include_in_mail). */
+export function collectIncludeInMailPhotoIds(
+  data: ProjectFilesData,
+  fallbackFolderName = "Photos"
+): Array<string | number> {
+  const includeByFolder = folderIncludeMap(data);
+  return data.photos
+    .filter((photo) => {
+      const name = projectFolderName(photo) || fallbackFolderName;
+      return includeByFolder[name] === true;
+    })
+    .map((photo) => projectFileId(photo))
+    .filter((id): id is string | number => id != null && id !== "");
+}
+
 export async function fetchProjectFiles(projectId: string | number) {
   const ctx = await getUserContext();
   const response = await ApiService<unknown>(apiConstants.projectFiles, {

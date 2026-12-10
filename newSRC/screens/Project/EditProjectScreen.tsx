@@ -423,6 +423,16 @@ export default function EditProjectScreen() {
               {errors.project_name ? <Text style={styles.errorText}>{errors.project_name}</Text> : null}
             </View>
 
+            {/* Website: Project nr = project id (read-only). */}
+            <View style={styles.fieldWrapper}>
+              <Text style={styles.label}>{t("Project nr")}</Text>
+              <View style={[styles.inputWithIcon, styles.readOnlyField]}>
+                <Text style={styles.readOnlyValue}>
+                  {String(detail?.id ?? params.id ?? "").trim() || "--"}
+                </Text>
+              </View>
+            </View>
+
             <View style={styles.fieldWrapper}>
               <Text style={styles.label}>{t("Budget")}</Text>
               <View style={styles.budgetRow}>
@@ -690,6 +700,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     height: 50,
     backgroundColor: Colors.white,
+  },
+  readOnlyField: {
+    backgroundColor: "#F5F7FA",
+  },
+  readOnlyValue: {
+    flex: 1,
+    fontSize: 14,
+    fontFamily: FONTS.OutfitMedium,
+    color: Colors.black,
   },
   fieldIcon: {
     width: 16,
