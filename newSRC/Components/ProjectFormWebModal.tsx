@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -7,7 +7,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { WebView } from "react-native-webview";
+import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { useTranslation } from "react-i18next";
 import { useScreenInsets } from "../utils/screenInsets";
 import { AppColors } from "../utils/theme";
@@ -20,6 +20,15 @@ type Props = {
   title?: string;
   onClose: () => void;
 };
+
+function isProjectFormSavedMessage(raw: string) {
+  try {
+    const data = JSON.parse(String(raw || "").trim());
+    return data?.type === "project_form_saved";
+  } catch {
+    return false;
+  }
+}
 
 /** Same pattern as ERP-PORTAAL-PROJECTS-EXPO WebViewForm — modal + https URL. */
 export default function ProjectFormWebModal({
@@ -40,6 +49,16 @@ export default function ProjectFormWebModal({
   useEffect(() => {
     if (visible) setLoading(true);
   }, [visible, safeUrl]);
+
+  const handleMessage = useCallback(
+    (event: WebViewMessageEvent) => {
+      // Backend posts: { "type": "project_form_saved", "success": true }
+      if (isProjectFormSavedMessage(event.nativeEvent.data)) {
+        onClose();
+      }
+    },
+    [onClose]
+  );
 
   if (!visible) return null;
 
@@ -74,6 +93,7 @@ export default function ProjectFormWebModal({
                 startInLoadingState
                 onLoadStart={() => setLoading(true)}
                 onLoadEnd={() => setLoading(false)}
+                onMessage={handleMessage}
                 javaScriptEnabled
                 domStorageEnabled
                 sharedCookiesEnabled

@@ -7,7 +7,7 @@ import {
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { WebView } from "react-native-webview";
+import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import ScreenHeader from "../../Components/ScreenHeader";
 import {
   buildProjectFormCreateUrl,
@@ -23,6 +23,15 @@ import { CONNECTION_UI } from "../../utils/connectionTheme";
 
 function firstParam(value?: string | string[]) {
   return Array.isArray(value) ? value[0] : value;
+}
+
+function isProjectFormSavedMessage(raw: string) {
+  try {
+    const data = JSON.parse(String(raw || "").trim());
+    return data?.type === "project_form_saved";
+  } catch {
+    return false;
+  }
 }
 
 function decodeMaybe(value: string) {
@@ -120,6 +129,15 @@ export default function ProjectFormWebScreen() {
     if (router.canGoBack()) router.back();
   }, [router]);
 
+  const handleMessage = useCallback(
+    (event: WebViewMessageEvent) => {
+      if (isProjectFormSavedMessage(event.nativeEvent.data)) {
+        onBack();
+      }
+    },
+    [onBack]
+  );
+
   return (
     <View style={[styles.container, { paddingTop: top }]}>
       <ScreenHeader title={title} onBack={onBack} compact />
@@ -156,6 +174,7 @@ export default function ProjectFormWebScreen() {
                 setLoading(false);
                 setLoadFailed(true);
               }}
+              onMessage={handleMessage}
               // Do NOT treat subresource HTTP errors as fatal — that hid the form.
               javaScriptEnabled
               domStorageEnabled
