@@ -8,6 +8,7 @@ import {
   fetchLanguages,
   loginCompany,
   loginNew,
+  getLoginOtpChallenge,
   loginWithPassword,
   needsProfileCompletion,
   persistAuthSession,
@@ -66,7 +67,7 @@ type AuthStore = {
   submitOtp: (otp: string) => Promise<"profile" | "home" | "signup-profile" | false>;
   submitSignupOtp: (otp: string) => Promise<"signup-profile" | false>;
   resendOtpCode: () => Promise<boolean>;
-  submitPassword: () => Promise<"profile" | "home" | false>;
+  submitPassword: () => Promise<"otp" | "profile" | "home" | false>;
 };
 
 const DEFAULT_LANGUAGE: LanguageItem = {
@@ -492,15 +493,24 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 
   submitPassword: async () => {
     const { companyName, email, password } = get();
+    const { authLog, summarizeUserPayload } = await import("../utils/authDebug");
+
+    authLog("submitPassword:start", {
+      company: companyName.trim(),
+      email: email.trim(),
+      hasPassword: Boolean(password.trim()),
+    });
 
     if (!password.trim()) {
       set({ fieldErrors: { password: i18n.t("Enter password") } });
+      authLog("submitPassword:fail", { reason: "empty_password" });
       return false;
     }
 
     set({ isLoading: true, toastMessage: null });
     try {
       const fcmToken = await requestNotificationPermission();
+      authLog("submitPassword:calling_login", { hasFcmToken: Boolean(fcmToken) });
       const response = await loginWithPassword({
         companyLogin: companyName.trim(),
         email: email.trim(),
@@ -508,19 +518,52 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
         fcmToken,
       });
 
+      authLog("submitPassword:login_response", summarizeUserPayload(response));
+
       if (!response.status) {
         set({
           fieldErrors: {
             password: response.message ?? i18n.t("Something went wrong"),
           },
         });
+        authLog("submitPassword:fail", {
+          reason: "api_status_false",
+          message: response.message,
+        });
         return false;
       }
 
+      // Some users get OTP after password (flat user in data, no relaties yet).
+      const otpChallenge = getLoginOtpChallenge(response);
+      if (otpChallenge) {
+        set({
+          verifyToken: otpChallenge.verifyToken,
+          userId: otpChallenge.userId,
+          otpType: otpChallenge.otpType,
+          otpContactLabel: otpChallenge.email || email.trim(),
+          authMethod: "email",
+        });
+        if (response.message) {
+          set({ toastMessage: response.message });
+        }
+        authLog("submitPassword:next", {
+          next: "otp",
+          userId: otpChallenge.userId,
+          otpType: otpChallenge.otpType,
+          message: response.message,
+        });
+        return "otp";
+      }
+
       await persistAuthSession(response);
-      return needsProfileCompletion(response as never) ? "profile" : "home";
+      const needsProfile = needsProfileCompletion(response as never);
+      const next = needsProfile ? "profile" : "home";
+      authLog("submitPassword:next", { next, needsProfile });
+      return next;
     } catch (error) {
-      set({ toastMessage: getApiErrorMessage(error, i18n.t("Something went wrong")) });
+      const message = getApiErrorMessage(error, i18n.t("Something went wrong"));
+      set({ toastMessage: message });
+      authLog("submitPassword:error", { message });
       return false;
     } finally {
       set({ isLoading: false });

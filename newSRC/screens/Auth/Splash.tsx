@@ -20,10 +20,12 @@ export default function SplashScreen() {
       if (!mounted) return;
 
       const route = await resolveInitialRoute();
+      console.log("[AUTH] Splash:route", { route });
       if (!mounted) return;
 
       setTimeout(() => {
         if (mounted) {
+          console.log("[AUTH] Splash:navigate", { route });
           router.replace(route);
         }
       }, SPLASH_DURATION_MS);

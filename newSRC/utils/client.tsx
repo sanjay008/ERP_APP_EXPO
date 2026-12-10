@@ -89,6 +89,10 @@ apiClient.interceptors.response.use(
     );
 
     if (isTokenExpiredMessage(response.data?.message)) {
+      console.log("[AUTH] apiClient:token_expired_response", {
+        url: response.config?.url,
+        message: response.data?.message,
+      });
       clearAuthSession().catch(() => undefined);
     }
 
@@ -107,6 +111,10 @@ apiClient.interceptors.response.use(
         ? (error.response.data as { message?: string }).message
         : undefined;
     if (isTokenExpiredMessage(parsed.message) || isTokenExpiredMessage(bodyMessage)) {
+      console.log("[AUTH] apiClient:token_expired_error", {
+        url: error.config?.url,
+        message: parsed.message || bodyMessage,
+      });
       clearAuthSession().catch(() => undefined);
     }
 

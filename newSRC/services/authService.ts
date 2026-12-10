@@ -1,6 +1,7 @@
 import ApiService from "../utils/Apiservice";
 import apiConstants from "../utils/apiConstants";
 import { storeData } from "../utils/storeData";
+import { authLog, summarizeUserPayload } from "../utils/authDebug";
 
 export type LanguageItem = {
   id?: number;
@@ -118,10 +119,69 @@ export const persistCompanySession = async (
   await storeData("GOOGLEMAPAPIKEY", companyData?.erp_google_maps_api_key ?? "");
 };
 
+/** Password login sometimes returns flat user + OTP (no data.user / data.relaties). */
+export function getLoginDataRecord(response: unknown): Record<string, any> | null {
+  const root = asRecord(response);
+  if (!root) return null;
+  return asRecord(root.data) || null;
+}
+
+function asRecord(value: unknown): Record<string, any> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return value as Record<string, any>;
+}
+
+/** True when login API asked for OTP instead of returning a full session. */
+export function isLoginOtpChallenge(response: unknown): boolean {
+  const root = asRecord(response);
+  const data = getLoginDataRecord(response);
+  if (!root?.status || !data) return false;
+
+  const message = String(root.message || "").toLowerCase();
+  const otpMentioned = message.includes("otp");
+  const hasPendingUser =
+    data.id != null &&
+    data.id !== "" &&
+    Boolean(data.verify_token) &&
+    !asRecord(data.user) &&
+    !asRecord(data.relaties);
+
+  return otpMentioned || hasPendingUser;
+}
+
+export function getLoginOtpChallenge(response: unknown): {
+  userId: number;
+  verifyToken: string;
+  email: string;
+  otpType: string;
+} | null {
+  if (!isLoginOtpChallenge(response)) return null;
+  const data = getLoginDataRecord(response);
+  if (!data?.id || !data.verify_token) return null;
+
+  return {
+    userId: Number(data.id),
+    verifyToken: String(data.verify_token),
+    email: String(data.email || ""),
+    otpType: String(data.type || data.otp_type || "mobile_login"),
+  };
+}
+
 export const persistAuthSession = async (response: unknown) => {
+  authLog("persistAuthSession:before", summarizeUserPayload(response));
+  const data = getLoginDataRecord(response);
+  const hasSession = Boolean(asRecord(data?.user) && asRecord(data?.relaties));
+  if (!hasSession) {
+    authLog("persistAuthSession:blocked", {
+      reason: "missing_user_or_relaties",
+      isOtpChallenge: isLoginOtpChallenge(response),
+    });
+    throw new Error("Incomplete login session");
+  }
   await storeData("USERDATA", response);
   await storeData("LOGIN", true);
   await storeData("AUTH", true);
+  authLog("persistAuthSession:after", { LOGIN: true, AUTH: true });
 };
 
 export type NewUserRegisterData = {
@@ -208,11 +268,19 @@ export const needsProfileCompletion = (response: {
   const relaties = response?.data?.relaties;
   const user = response?.data?.user;
 
-  return (
+  const incomplete =
     relaties?.google_maps == null ||
     relaties?.email_adres == null ||
-    user?.profile_image == null
-  );
+    user?.profile_image == null;
+
+  authLog("needsProfileCompletion", {
+    incomplete,
+    google_maps: relaties?.google_maps == null ? null : "set",
+    email_adres: relaties?.email_adres == null ? null : "set",
+    profile_image: user?.profile_image == null ? null : "set",
+  });
+
+  return incomplete;
 };
 
 export { apiConstants };

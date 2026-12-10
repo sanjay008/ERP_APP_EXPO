@@ -36,12 +36,23 @@ export default function PasswordScreen() {
 
   const handleVerify = async () => {
     const next = await submitPassword();
+    console.log("[AUTH] PasswordScreen:navigate", { next });
+    if (next === "otp") {
+      console.log("[AUTH] PasswordScreen:push", { to: "/registration/otp" });
+      router.push("/registration/otp");
+      return;
+    }
     if (next === "home") {
+      console.log("[AUTH] PasswordScreen:replace", { to: "/(app)/(tabs)/menu" });
       router.replace("/(app)/(tabs)/menu");
+      return;
     }
     if (next === "profile") {
+      console.log("[AUTH] PasswordScreen:replace", { to: "/registration/profile" });
       router.replace("/registration/profile");
+      return;
     }
+    console.log("[AUTH] PasswordScreen:stay_on_password", { reason: "submit_failed" });
   };
 
   return (

@@ -19,6 +19,8 @@ import DateTimePicker, {
 import { useTranslation } from "react-i18next";
 import { useAppData } from "../context/AppDataContext";
 import AppDatePickerSheet from "./AppDatePickerSheet";
+import FormSelectField from "./FormSelectField";
+import SelectionBottomSheet, { type SheetOption } from "./SelectionBottomSheet";
 import {
   adjustTravelCost,
   calculateDistanceKm,
@@ -120,12 +122,19 @@ export default function TimelineTravelCheckInOutModal({
   const [travelEnabled, setTravelEnabled] = useState(true);
   const [distance, setDistance] = useState(0);
   const [tripCost, setTripCost] = useState("0");
-  const [breakTime, setBreakTime] = useState("00:00");
+  const [breakTime, setBreakTime] = useState("00:30");
   const [description, setDescription] = useState("");
   const [stopTime, setStopTime] = useState(true);
   const [closingDay, setClosingDay] = useState(false);
+  const [breakSheetVisible, setBreakSheetVisible] = useState(false);
 
   const isCheckOut = session?.cicoStatus === "check_out";
+  const isSimpleProjectCheckout = isSimpleProject && isCheckOut;
+
+  const breakOptions = useMemo<SheetOption[]>(
+    () => BREAK_OPTIONS.map((item) => ({ id: item, label: item })),
+    []
+  );
 
   const resetState = useCallback(() => {
     setStep("loading");
@@ -144,10 +153,11 @@ export default function TimelineTravelCheckInOutModal({
     setTravelEnabled(true);
     setDistance(0);
     setTripCost("0");
-    setBreakTime("00:00");
+    setBreakTime("00:30");
     setDescription("");
     setStopTime(true);
     setClosingDay(false);
+    setBreakSheetVisible(false);
     setFormError("");
   }, []);
 
@@ -183,6 +193,8 @@ export default function TimelineTravelCheckInOutModal({
         setStartAddress(onlyProject);
         setEndAddress(onlyProject);
         setClosingDay(false);
+        setBreakTime("00:30");
+        setDescription("");
         setStep(projectAddresses.length > 1 ? "startAddress" : "summary");
       } else {
         setStartAddress(resolveDefaultAddress(cico.addressBuckets, nextStart));
@@ -304,6 +316,19 @@ export default function TimelineTravelCheckInOutModal({
     if (isSimpleProject && (session?.addressBuckets?.Project || []).length > 1 && !startAddress) {
       setFormError("");
       setStep("startAddress");
+      return;
+    }
+    if (isSimpleProjectCheckout) {
+      if (!breakTime) {
+        setFormError(t("Please select break time"));
+        return;
+      }
+      if (!description.trim()) {
+        setFormError(t("Description is required"));
+        return;
+      }
+      setFormError("");
+      submit();
       return;
     }
     if (isSimple) {
@@ -477,7 +502,39 @@ export default function TimelineTravelCheckInOutModal({
                           </>
                         )}
 
-                        {isCheckOut && isSimple ? (
+                        {/* Simple Project checkout: break dropdown + required comment on summary. */}
+                        {isSimpleProjectCheckout ? (
+                          <>
+                            <FormSelectField
+                              label={t("BREAK TIME")}
+                              required
+                              placeholder={t("Please select break time")}
+                              value={breakTime}
+                              onPress={() => {
+                                setFormError("");
+                                setBreakSheetVisible(true);
+                              }}
+                            />
+                            <Text style={styles.fieldLabel}>
+                              {t("Comment")}
+                              <Text style={styles.requiredMark}> *</Text>
+                            </Text>
+                            <TextInput
+                              style={styles.descriptionInput}
+                              value={description}
+                              onChangeText={(text) => {
+                                setDescription(text);
+                                if (formError) setFormError("");
+                              }}
+                              placeholder={t("Enter description...")}
+                              placeholderTextColor={AppColors.placeholder}
+                              multiline
+                            />
+                          </>
+                        ) : null}
+
+                        {/* Simple Home checkout still uses break chips (unchanged). */}
+                        {isCheckOut && isSimpleHome && !isSimpleProject ? (
                           <>
                             <Text style={styles.fieldLabel}>{t("BREAK TIME")}</Text>
                             <View style={styles.chipWrap}>
@@ -741,6 +798,21 @@ export default function TimelineTravelCheckInOutModal({
         onClose={() => setDatePickerOpen(false)}
       />
 
+      <SelectionBottomSheet
+        visible={breakSheetVisible}
+        title={t("BREAK TIME")}
+        searchPlaceholder={t("Search")}
+        confirmText={t("Select")}
+        options={breakOptions}
+        selectedIds={breakTime ? [breakTime] : []}
+        onClose={() => setBreakSheetVisible(false)}
+        onConfirm={(selected) => {
+          const next = String(selected[0]?.id || "");
+          if (next) setBreakTime(next);
+          setBreakSheetVisible(false);
+        }}
+      />
+
       {timePickerOpen && Platform.OS === "android" ? (
         <DateTimePicker
           value={parseHm(time)}
@@ -868,6 +940,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: FONTS.LexendRegular,
     color: AppColors.black,
+  },
+  requiredMark: {
+    color: "#EF4444",
   },
   dateInput: {
     flexDirection: "row",

@@ -31,6 +31,7 @@ import OtpInput from "../Auth/OtpInput";
 import SwitchMethodButton from "../Auth/SwitchMethodButton";
 import {
   fetchCountries,
+  getLoginOtpChallenge,
   loginCompany,
   loginNew,
   loginWithPassword,
@@ -382,6 +383,15 @@ export default function AccountSwitcherModal({ visible, onClose }: Props) {
       });
       if (!response.status) {
         setError(response.message || t("Something went wrong"));
+        return;
+      }
+      const otpChallenge = getLoginOtpChallenge(response);
+      if (otpChallenge) {
+        setUserId(otpChallenge.userId);
+        setVerifyToken(otpChallenge.verifyToken);
+        setOtpType(otpChallenge.otpType);
+        setOtp("");
+        setStep("otp");
         return;
       }
       await finishLogin(response);

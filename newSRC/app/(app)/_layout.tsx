@@ -18,15 +18,23 @@ function AppStack() {
     let mounted = true;
 
     const bootstrap = async () => {
+      console.log("[AUTH] AppLayout:bootstrap_start");
       const route = await resolveInitialRoute();
-      if (!mounted) return;
+      if (!mounted) {
+        console.log("[AUTH] AppLayout:bootstrap_aborted_unmounted");
+        return;
+      }
+
+      console.log("[AUTH] AppLayout:bootstrap_route", { route });
 
       if (route === "/(app)/(tabs)/menu") {
         await fetchPermissions();
         if (!mounted) return;
+        console.log("[AUTH] AppLayout:authenticated_stay_in_app");
         setAuthenticated(true);
         setRedirectTo(null);
       } else {
+        console.log("[AUTH] AppLayout:redirect_out", { to: route });
         setAuthenticated(false);
         setRedirectTo(route);
       }
