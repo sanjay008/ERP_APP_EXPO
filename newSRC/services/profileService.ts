@@ -1,6 +1,8 @@
 import ApiService from "../utils/Apiservice";
 import apiConstants from "../utils/apiConstants";
 import { getData, storeData } from "../utils/storeData";
+import { refreshStoredUserData } from "../utils/authSession";
+import { resetPhase2PromptForSession } from "../Components/EmployeeOnboardingPhase2Modal";
 
 export type ProfileImageAsset = {
   uri: string;
@@ -66,43 +68,59 @@ export type EditProfilePayload = {
 
 export async function updateProfileDetails(payload: EditProfilePayload) {
   const username = `${payload.firstName || ""} ${payload.middleName || ""} ${payload.lastName || ""}`.trim();
+  const customData = {
+    token: payload.token,
+    user_id: payload.userId,
+    aanhef: payload.salutation || "",
+    username,
+    voornaam: payload.firstName || "",
+    voorvoegsel: payload.middleName || "",
+    achternaam: payload.lastName || "",
+    email: payload.email || "",
+    email_adres_private: payload.privateEmail || "",
+    whatsapp_number: payload.whatsappNumber || "",
+    country_code: payload.countryCode || "",
+    contact_telefoon: payload.phoneNumber || "",
+    contact_telefoon_country_code: payload.phoneCountryCode || "",
+    google_maps: payload.address || "",
+    birth_date: payload.birthDate || "",
+    birth_place: payload.birthPlace || "",
+    country: payload.nationalityId || "",
+    iban: payload.iban || "",
+    marital_status: payload.maritalStatusId || "",
+    bsn_nr: payload.bsn || "",
+    document_nr: payload.documentNumber || "",
+    facebook_url: payload.facebookUrl || "",
+    voertuig_kentekencheck: payload.linkedinUrl || "",
+    profile_image:
+      payload.profileImage?.uri && isLocalImageUri(payload.profileImage.uri)
+        ? payload.profileImage
+        : undefined,
+  };
 
-  const response = await ApiService(apiConstants.updateProfile, {
-    customData: {
-      token: payload.token,
-      user_id: payload.userId,
-      aanhef: payload.salutation || "",
-      username,
-      voornaam: payload.firstName || "",
-      voorvoegsel: payload.middleName || "",
-      achternaam: payload.lastName || "",
-      email: payload.email || "",
-      email_adres_private: payload.privateEmail || "",
-      whatsapp_number: payload.whatsappNumber || "",
-      country_code: payload.countryCode || "",
-      contact_telefoon: payload.phoneNumber || "",
-      contact_telefoon_country_code: payload.phoneCountryCode || "",
-      google_maps: payload.address || "",
-      birth_date: payload.birthDate || "",
-      birth_place: payload.birthPlace || "",
-      country: payload.nationalityId || "",
-      iban: payload.iban || "",
-      marital_status: payload.maritalStatusId || "",
-      bsn_nr: payload.bsn || "",
-      document_nr: payload.documentNumber || "",
-      facebook_url: payload.facebookUrl || "",
-      voertuig_kentekencheck: payload.linkedinUrl || "",
-      profile_image:
-        payload.profileImage?.uri && isLocalImageUri(payload.profileImage.uri)
-          ? payload.profileImage
-          : undefined,
-    },
+  console.log("[PROFILE API] updateProfileDetails REQ:", {
+    url: apiConstants.updateProfile,
+    body: customData,
   });
 
+  const response = await ApiService(apiConstants.updateProfile, {
+    customData,
+  });
+
+  console.log("[PROFILE API] updateProfileDetails RES:", response);
+
   if (response?.status) {
-    await storeData("USERDATA", response);
     await storeData("LOGIN", true);
     await storeData("AUTH", true);
+    resetPhase2PromptForSession();
+    const freshData = await refreshStoredUserData({
+      token: payload.token,
+      userId: payload.userId,
+      force: true,
+    });
+    if (freshData) {
+      return { ...response, data: freshData };
+    }
   }
 
   return response;
@@ -142,9 +160,17 @@ export async function updateProfile(payload: UpdateProfilePayload) {
   });
 
   if (data?.status) {
-    await storeData("USERDATA", data);
     await storeData("LOGIN", true);
     await storeData("AUTH", true);
+    resetPhase2PromptForSession();
+    const freshData = await refreshStoredUserData({
+      token: payload.token,
+      userId: payload.userId,
+      force: true,
+    });
+    if (freshData) {
+      return { ...data, data: freshData };
+    }
   }
 
   return data;

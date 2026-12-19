@@ -1,5 +1,6 @@
 import ApiService from "../../utils/Apiservice";
 import apiConstants from "../../utils/apiConstants";
+import { refreshStoredUserData } from "../../utils/authSession";
 import { getData } from "../../utils/storeData";
 import {
   buildUploadTypeCards,
@@ -150,7 +151,7 @@ export async function quickUploadDocuments(
         }
       : {}),
   };
-  return callDocumentApi(
+  const response = await callDocumentApi(
     `quick-upload (${payload.type})`,
     {
       ...request,
@@ -162,6 +163,12 @@ export async function quickUploadDocuments(
         customData: request,
       }),
   );
+
+  if (isApiSuccess(response)) {
+    await refreshStoredUserData({ force: true });
+  }
+
+  return response;
 }
 
 export function parseQuickUploadTypes(res: any): QuickUploadType[] {

@@ -51,6 +51,12 @@ export default function OtpScreen() {
     const next =
       flowMode === "signup" ? await submitSignupOtp(otp) : await submitOtp(otp);
 
+    if (next === "employee-profile") {
+      router.replace("/(app)/profile");
+    }
+    if (next === "documents") {
+      router.replace("/(app)/documents");
+    }
     if (next === "home") {
       router.replace("/(app)/(tabs)/menu");
     }

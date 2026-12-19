@@ -3,6 +3,7 @@ import { ActivityIndicator, View } from "react-native";
 import { Tabs } from "expo-router";
 import { useTranslation } from "react-i18next";
 import CustomTabBar from "../../../Components/CustomTabBar";
+import EmployeeOnboardingPhase2Modal from "../../../Components/EmployeeOnboardingPhase2Modal";
 import MultiAccountHost from "../../../Components/MultiAccount/MultiAccountHost";
 import { useAppData } from "../../../context/AppDataContext";
 import { useTabPermissions } from "../../../hooks/useTabPermissions";
@@ -92,6 +93,7 @@ export default function TabsLayout() {
         />
       </Tabs>
       <MultiAccountHost />
+      <EmployeeOnboardingPhase2Modal />
     </View>
   );
 }

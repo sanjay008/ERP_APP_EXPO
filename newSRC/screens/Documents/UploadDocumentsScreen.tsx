@@ -19,6 +19,9 @@ import { styles } from "./styles";
 import {
   buildTypeSubtitle,
   getDocumentTypeLabel,
+  isExpiredDocument,
+  isRequiredDocumentType,
+  isUploadedDocumentType,
   resolveDocumentFileType,
   type QuickUploadType,
   type RelatieDocument,
@@ -173,7 +176,12 @@ export default function UploadDocumentsScreen() {
 
   return (
     <View style={[styles.container, { paddingTop: top }]}>
-      <ScreenHeader title={t("Upload Documents")} onBack={() => router.back()} />
+      <ScreenHeader
+        title={t("Upload Documents")}
+        onBack={() =>
+          router.canGoBack() ? router.back() : router.replace("/(app)/(tabs)/menu")
+        }
+      />
       <View style={styles.background}>
         <ScrollView
           contentContainerStyle={[styles.content, { paddingBottom: scrollPadding }]}
@@ -197,35 +205,76 @@ export default function UploadDocumentsScreen() {
             </View>
           ) : null}
 
-          {types.map((item) => (
-            <TouchableOpacity
-              key={item.slug || item.type}
-              style={styles.typeCard}
-              activeOpacity={0.85}
-              onPress={() =>
-                router.push({
-                  pathname: "/(app)/documents/upload",
-                  params: { documentType: JSON.stringify(item) },
-                })
-              }
-            >
-              <View style={styles.typeCardLeft}>
-                <View style={styles.typeIconBox}>
-                  <Image source={Images.documentlogo} style={styles.typeIcon} />
+          {types.map((item) => {
+            const required = isRequiredDocumentType(item);
+            const uploaded = isUploadedDocumentType(item);
+            const expired = isExpiredDocument(item);
+
+            return (
+              <TouchableOpacity
+                key={item.slug || item.type}
+                style={[
+                  styles.typeCard,
+                  expired
+                    ? styles.typeCardExpired
+                    : required && !uploaded
+                      ? styles.typeCardRequired
+                      : uploaded
+                        ? styles.typeCardUploaded
+                        : null,
+                ]}
+                activeOpacity={0.85}
+                onPress={() =>
+                  router.push({
+                    pathname: "/(app)/documents/upload",
+                    params: { documentType: JSON.stringify(item) },
+                  })
+                }
+              >
+                <View style={styles.typeCardLeft}>
+                  <View style={styles.typeIconBox}>
+                    <Image source={Images.documentlogo} style={styles.typeIcon} />
+                  </View>
+                  <View style={styles.typeTexts}>
+                    <View style={styles.typeTitleRow}>
+                      <Text style={styles.typeTitle}>{t(getDocumentTypeLabel(item))}</Text>
+                    </View>
+                    {(required || uploaded || expired) ? (
+                      <View style={styles.badgeRow}>
+                        {required ? (
+                          <View style={[styles.statusBadge, styles.badgeRequired]}>
+                            <Text style={[styles.statusBadgeText, styles.badgeRequiredText]}>
+                              {t("Required")}
+                            </Text>
+                          </View>
+                        ) : null}
+                        {expired ? (
+                          <View style={[styles.statusBadge, styles.badgeExpired]}>
+                            <Text style={[styles.statusBadgeText, styles.badgeExpiredText]}>
+                              {t("Expired")}
+                            </Text>
+                          </View>
+                        ) : uploaded ? (
+                          <View style={[styles.statusBadge, styles.badgeUploaded]}>
+                            <Text style={[styles.statusBadgeText, styles.badgeUploadedText]}>
+                              {t("Uploaded")}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : null}
+                    <Text style={styles.typeSubtitle}>
+                      {buildTypeSubtitle(item)
+                        .split(" · ")
+                        .map((part) => t(part))
+                        .join(" · ")}
+                    </Text>
+                  </View>
                 </View>
-                <View style={styles.typeTexts}>
-                  <Text style={styles.typeTitle}>{t(getDocumentTypeLabel(item))}</Text>
-                  <Text style={styles.typeSubtitle}>
-                    {buildTypeSubtitle(item)
-                      .split(" · ")
-                      .map((part) => t(part))
-                      .join(" · ")}
-                  </Text>
-                </View>
-              </View>
-              <Image source={Images.RightIcon} style={styles.rightIcon} />
-            </TouchableOpacity>
-          ))}
+                <Image source={Images.RightIcon} style={styles.rightIcon} />
+              </TouchableOpacity>
+            );
+          })}
 
           <View style={styles.sectionCard}>
             <Text style={styles.sectionTitle}>{t("Uploaded Documents")}</Text>
@@ -241,9 +290,18 @@ export default function UploadDocumentsScreen() {
                 >
                   <View style={styles.docCardRow}>
                     <View style={styles.docCardTexts}>
-                      <Text style={styles.docTitle}>
-                        {doc.filename || doc.type || t("Document")}
-                      </Text>
+                      <View style={styles.docTitleRow}>
+                        <Text style={styles.docTitle}>
+                          {doc.filename || doc.type || t("Document")}
+                        </Text>
+                        {isExpiredDocument(doc) ? (
+                          <View style={[styles.statusBadge, styles.badgeExpired]}>
+                            <Text style={[styles.statusBadgeText, styles.badgeExpiredText]}>
+                              {t("Expired")}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
                       {doc.type ? (
                         <Text style={styles.docMeta}>
                           {t(getDocumentTypeLabel({ type: doc.type, slug: "" }))}

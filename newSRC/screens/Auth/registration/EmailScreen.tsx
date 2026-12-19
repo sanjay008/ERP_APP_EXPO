@@ -39,6 +39,8 @@ export default function EmailScreen() {
     const next = await submitCredentials();
     if (next === "otp") router.push("/registration/otp");
     if (next === "password") router.push("/registration/password");
+    if (next === "employee-profile") router.replace("/(app)/profile");
+    if (next === "documents") router.replace("/(app)/documents");
     if (next === "home") router.replace("/(app)/(tabs)/menu");
   };
 

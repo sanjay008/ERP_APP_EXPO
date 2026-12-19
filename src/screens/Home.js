@@ -1,55 +1,47 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useFocusEffect } from "@react-navigation/native";
+import axios from "axios";
 import React, { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   Alert,
   BackHandler,
+  Dimensions,
+  FlatList,
   Image,
+  Platform,
+  RefreshControl,
+  ScrollView,
   // SafeAreaView,
   StatusBar,
   StyleSheet,
   Text,
-  TouchableOpacity,
-  View,
-  Dimensions,
-  Platform,
-  ScrollView,
-  FlatList,
   TextInput,
-  PermissionsAndroid,
-  RefreshControl,
+  TouchableOpacity,
+  View
 } from "react-native";
-import Header from "../components/header";
-import { Colors } from "../constants/color";
-import { Images } from "../constants/images";
-import { FONTS } from "../constants/fontFamily";
 import Modal from "react-native-modal";
 import { RFValue } from "react-native-responsive-fontsize";
-import { getData, storeData } from "../utils/storeData";
 import {
   heightPercentageToDP,
-  heightPercentageToDP as hp,
-  widthPercentageToDP,
+  heightPercentageToDP as hp
 } from "react-native-responsive-screen";
-import { useTranslation } from "react-i18next";
-import { useFocusEffect, useIsFocused } from "@react-navigation/native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import apiConstants, { employee } from "../api/apiConstants";
-import axios from "axios";
-import Input from "../components/input";
 import SelectDropdown from "react-native-select-dropdown";
+import apiConstants from "../api/apiConstants";
 import ButtonComponent from "../components/buttonComponent";
+import { Colors } from "../constants/color";
+import { FONTS } from "../constants/fontFamily";
+import { Images } from "../constants/images";
+import { getData, storeData } from "../utils/storeData";
 // import messaging from "@react-native-firebase/messaging";
-import * as RNLocalize from "react-native-localize";
 import CheckBox from "react-native-check-box";
-import Loader from "../components/loading";
-import ApiService from "../utils/Apiservice";
-import DatePicker from "react-native-date-picker";
-import { GooglePlacesAutocomplete } from "react-native-google-places-autocomplete";
-import Footer from "../components/Footer";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
-import Employee from "./Employee";
-import { RegisterBackContext } from "../constants/GoBackContext";
+import * as RNLocalize from "react-native-localize";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import GooglePlacesInput from "../components/GooglePlacesInput";
 import LanguageChange from "../components/LanguageChange";
+import Loader from "../components/loading";
+import { RegisterBackContext } from "../constants/GoBackContext";
+import ApiService from "../utils/Apiservice";
 
 const Home = ({ navigation }) => {
   const googlePlacesRef = useRef(null);
@@ -334,6 +326,7 @@ const Home = ({ navigation }) => {
       console.log("Error fetching connections employee data :", err);
     }
   };
+
 
   const Scheduledata = async (id) => {
     // setLoading(true);

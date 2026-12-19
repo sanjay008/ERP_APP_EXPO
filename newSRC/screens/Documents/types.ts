@@ -17,6 +17,8 @@ export type QuickUploadType = {
   max_files?: number | string;
   required?: boolean | number | string;
   is_required?: boolean | number | string;
+  is_uploaded?: boolean | number | string;
+  is_expired?: boolean | number | string;
   mandatory?: boolean | number | string;
 };
 
@@ -26,6 +28,7 @@ export type RelatieDocument = {
   type?: string;
   short_description?: string;
   expire_date?: string | null;
+  is_expired?: boolean | number | string;
   status_id?: number;
   status_name?: string;
   label_id?: number;
@@ -176,7 +179,17 @@ export function getDocumentUploadType(item?: QuickUploadType | null) {
 }
 
 export function isRequiredDocumentType(item?: QuickUploadType | null) {
-  return isDocFlag(item?.required ?? item?.is_required ?? item?.mandatory);
+  return isDocFlag(item?.is_required ?? item?.required ?? item?.mandatory);
+}
+
+export function isUploadedDocumentType(item?: QuickUploadType | null) {
+  return isDocFlag(item?.is_uploaded);
+}
+
+export function isExpiredDocument(
+  item?: { is_expired?: boolean | number | string } | null,
+) {
+  return isDocFlag(item?.is_expired);
 }
 
 export function requiresExpiryDate(item?: QuickUploadType | null) {
@@ -267,6 +280,7 @@ export function getDocumentUploadProgress(
   });
 
   const done = types.filter((item) => {
+    if (isUploadedDocumentType(item)) return true;
     const group = getMobileDocumentGroup(item);
     return Boolean(group && uploadedGroups.has(group));
   }).length;

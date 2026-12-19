@@ -12,6 +12,7 @@ export const apiConstants = {
   departmentList: `${baseUrlnew}afdeling_list`,
   resend_otp: `${baseUrlnew}resend_otp`,
   updateProfile: `${baseUrlnew}updateprofiles`,
+  getUserData: `${baseUrlnew}get_user_data`,
   companyLogin: `${baseUrlnew}company_login`,
   register: `${baseUrlnew}registers`,
   createUserWithRelaties: `${baseUrlnew}create_user_with_relaties`,

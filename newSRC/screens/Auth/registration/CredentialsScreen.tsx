@@ -91,6 +91,14 @@ export default function CredentialsScreen() {
       router.push("/registration/password");
       return;
     }
+    if (next === "employee-profile") {
+      router.replace("/(app)/profile");
+      return;
+    }
+    if (next === "documents") {
+      router.replace("/(app)/documents");
+      return;
+    }
     if (next === "home") {
       router.replace("/(app)/(tabs)/menu");
     }

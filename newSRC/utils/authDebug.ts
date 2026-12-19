@@ -19,13 +19,8 @@ function safeMeta(meta?: AuthLogMeta) {
   return out;
 }
 
-export function authLog(step: string, meta?: AuthLogMeta) {
-  const payload = safeMeta(meta);
-  if (payload) {
-    console.log(`[AUTH] ${step}`, payload);
-  } else {
-    console.log(`[AUTH] ${step}`);
-  }
+export function authLog(_step: string, _meta?: AuthLogMeta) {
+  // Disabled to keep Metro logs clean
 }
 
 export function summarizeUserPayload(response: unknown) {

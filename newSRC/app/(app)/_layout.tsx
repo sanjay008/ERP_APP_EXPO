@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
-import { Redirect, Stack } from "expo-router";
+import { Redirect, Stack, usePathname, useRouter } from "expo-router";
 import { AppDataProvider, useAppData } from "../../context/AppDataContext";
 import { useNotificationBootstrap } from "../../hooks/useNotificationBootstrap";
 import { resolveInitialRoute, type AuthRedirect } from "../../utils/authSession";
 import { AppColors } from "../../utils/theme";
 
 function AppStack() {
+  const router = useRouter();
+  const pathname = usePathname();
   const { fetchPermissions } = useAppData();
   const [checking, setChecking] = useState(true);
   const [redirectTo, setRedirectTo] = useState<AuthRedirect | null>(null);
@@ -18,23 +20,26 @@ function AppStack() {
     let mounted = true;
 
     const bootstrap = async () => {
-      console.log("[AUTH] AppLayout:bootstrap_start");
-      const route = await resolveInitialRoute();
+      const route = await resolveInitialRoute({ refreshFromServer: false });
       if (!mounted) {
-        console.log("[AUTH] AppLayout:bootstrap_aborted_unmounted");
         return;
       }
 
-      console.log("[AUTH] AppLayout:bootstrap_route", { route });
-
-      if (route === "/(app)/(tabs)/menu") {
+      if (
+        route === "/(app)/(tabs)/menu" ||
+        route === "/(app)/profile" ||
+        route === "/(app)/documents"
+      ) {
         await fetchPermissions();
         if (!mounted) return;
-        console.log("[AUTH] AppLayout:authenticated_stay_in_app");
         setAuthenticated(true);
         setRedirectTo(null);
+        if (route === "/(app)/profile" && !pathname.startsWith("/profile")) {
+          router.replace("/(app)/profile");
+        } else if (route === "/(app)/documents" && !pathname.startsWith("/documents")) {
+          router.replace("/(app)/documents");
+        }
       } else {
-        console.log("[AUTH] AppLayout:redirect_out", { to: route });
         setAuthenticated(false);
         setRedirectTo(route);
       }

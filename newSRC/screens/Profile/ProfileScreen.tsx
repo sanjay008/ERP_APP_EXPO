@@ -1,5 +1,10 @@
-import React, { useCallback, useMemo, useState } from "react";
+import { Ionicons } from "@expo/vector-icons";
+import { useFocusEffect, useNavigation, useRouter } from "expo-router";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
+  Alert,
+  BackHandler,
   Image,
   ImageSourcePropType,
   Pressable,
@@ -10,17 +15,27 @@ import {
   Text,
   View,
 } from "react-native";
-import { useFocusEffect, useRouter } from "expo-router";
-import { useTranslation } from "react-i18next";
-import { Ionicons } from "@expo/vector-icons";
 import FallBackImage from "../../Components/FallBackImage";
-import { getData } from "../../utils/storeData";
-import { useScreenInsets } from "../../utils/screenInsets";
-import { AppColors } from "../../utils/theme";
+import { useAppData } from "../../context/AppDataContext";
+import {
+  logoutAndPreservePreferences,
+  refreshStoredUserData,
+} from "../../utils/authSession";
 import { FONTS } from "../../utils/FONTS";
 import { Images } from "../../utils/Images";
 import { LIST_UI } from "../../utils/connectionTheme";
+import {
+  getMissingMedewerkerFields,
+  isMedewerkerRole,
+  MANDATORY_EMPLOYEE_FIELDS,
+  MANDATORY_FIELD_LABEL_KEYS,
+  needsMedewerkerProfileCompletion,
+  type MandatoryEmployeeField,
+} from "../../utils/employeeProfileGuard";
 import { isOpenableAddress, openMapsAddress } from "../../utils/openMaps";
+import { useScreenInsets } from "../../utils/screenInsets";
+import { getData } from "../../utils/storeData";
+import { AppColors } from "../../utils/theme";
 import { formatPhoneDisplay } from "../../utils/validation";
 import {
   getDocumentUploadProgress,
@@ -55,6 +70,9 @@ type StoredUserData = {
     };
     relaties?: {
       display_name?: string;
+      voornaam?: string;
+      voorvoegsel?: string;
+      achternaam?: string;
       email_adres?: string;
       email_adres_private?: string;
       country_code?: string;
@@ -121,12 +139,20 @@ function buildDetailRows(
           String(relaties.telefoon)
         )
       : "";
+      console.log("data?.data", data?.data);
+
+  const resolvedName =
+    relaties?.display_name?.trim() ||
+    [relaties?.voornaam, relaties?.voorvoegsel, relaties?.achternaam]
+      .filter((part) => Boolean(part && String(part).trim()))
+      .join(" ")
+      .trim();
 
   return [
     {
       key: "name",
       label: t("Naam"),
-      value: relaties?.display_name || "-",
+      value: resolvedName || "-",
       icon: Images.userVector,
       iconBg: "#E8F0FD",
       iconColor: AppColors.primary,
@@ -252,16 +278,110 @@ function buildDetailRows(
 export default function ProfileScreen() {
   const { t } = useTranslation();
   const router = useRouter();
+  const navigation = useNavigation();
+  const { clearAppData } = useAppData();
   const { top, scrollPadding } = useScreenInsets();
 
   const [userData, setUserData] = useState<StoredUserData | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [backTooltipVisible, setBackTooltipVisible] = useState(false);
+  const tooltipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [docProgress, setDocProgress] = useState({
     done: 0,
     total: 0,
     remaining: 0,
     percent: 0,
   });
+
+  const isMedewerker = useMemo(
+    () => isMedewerkerRole(userData?.data?.user?.role),
+    [userData]
+  );
+
+  const missingFields = useMemo<MandatoryEmployeeField[]>(
+    () => getMissingMedewerkerFields(userData),
+    [userData]
+  );
+
+  const missingFieldSet = useMemo(() => new Set<string>(missingFields), [missingFields]);
+  const mandatoryFieldSet = useMemo(() => new Set<string>(MANDATORY_EMPLOYEE_FIELDS), []);
+  const isMandatoryLocked = useMemo(
+    () => needsMedewerkerProfileCompletion(userData),
+    [userData]
+  );
+
+  const missingLabelsText = useMemo(
+    () => missingFields.map((key) => t(MANDATORY_FIELD_LABEL_KEYS[key])).join(", "),
+    [missingFields, t]
+  );
+
+  const showLockedTooltip = useCallback(() => {
+    setBackTooltipVisible(true);
+    if (tooltipTimerRef.current) clearTimeout(tooltipTimerRef.current);
+    tooltipTimerRef.current = setTimeout(() => {
+      setBackTooltipVisible(false);
+    }, 5000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (tooltipTimerRef.current) clearTimeout(tooltipTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isMandatoryLocked) {
+      setBackTooltipVisible(false);
+    }
+    navigation.setOptions({ gestureEnabled: !isMandatoryLocked });
+  }, [isMandatoryLocked, navigation]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!isMandatoryLocked) return;
+      const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+        showLockedTooltip();
+        return true;
+      });
+      return () => sub.remove();
+    }, [isMandatoryLocked, showLockedTooltip])
+  );
+
+  const handleBackPress = useCallback(() => {
+    if (isMandatoryLocked) {
+      showLockedTooltip();
+      return;
+    }
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/(app)/(tabs)/menu");
+    }
+  }, [isMandatoryLocked, router, showLockedTooltip]);
+
+  const openEditProfile = useCallback(() => {
+    setBackTooltipVisible(false);
+    router.push("/(app)/profile/edit");
+  }, [router]);
+
+  const handleLogout = useCallback(() => {
+    Alert.alert(
+      t("Logout"),
+      t("Are you sure you want to logout?"),
+      [
+        { text: t("Cancel"), style: "cancel" },
+        {
+          text: t("Logout"),
+          style: "destructive",
+          onPress: async () => {
+            await logoutAndPreservePreferences();
+            clearAppData();
+            router.replace("/registration/company");
+          },
+        },
+      ]
+    );
+  }, [clearAppData, router, t]);
 
   const loadDocumentProgress = useCallback(async () => {
     try {
@@ -285,9 +405,12 @@ export default function ProfileScreen() {
     }
   }, []);
 
-  const loadProfile = useCallback(async () => {
+  const loadProfile = useCallback(async (forceRefresh = false) => {
+    if (forceRefresh) {
+      await refreshStoredUserData({ force: true });
+    }
     const stored = await getData("USERDATA");
-    setUserData(stored);
+    if (stored) setUserData(stored);
     await loadDocumentProgress();
   }, [loadDocumentProgress]);
 
@@ -310,7 +433,7 @@ export default function ProfileScreen() {
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await loadProfile();
+    await loadProfile(true);
     setRefreshing(false);
   }, [loadProfile]);
 
@@ -320,12 +443,14 @@ export default function ProfileScreen() {
 
       <View style={styles.header}>
         <Pressable
-          style={styles.headerBtn}
-          onPress={() => {
-            if (router.canGoBack()) router.back();
-          }}
+          style={[styles.headerBtn, isMandatoryLocked && styles.headerBtnLocked]}
+          onPress={handleBackPress}
         >
-          <FallBackImage source={Images.BackIcon} style={styles.backIcon} resizeMode="contain" />
+          <FallBackImage
+            source={Images.BackIcon}
+            style={[styles.backIcon, isMandatoryLocked && styles.backIconLocked]}
+            resizeMode="contain"
+          />
         </Pressable>
 
         <Text style={styles.headerTitle} numberOfLines={1}>
@@ -335,18 +460,51 @@ export default function ProfileScreen() {
         <View style={styles.headerActions}>
           <Pressable
             style={styles.headerBtn}
-            onPress={() => router.push("/(app)/profile/settings")}
+            onPress={() => {
+              if (isMandatoryLocked) {
+                showLockedTooltip();
+                return;
+              }
+              router.push("/(app)/profile/settings");
+            }}
           >
             <Ionicons name="settings-outline" size={18} color={AppColors.black} />
           </Pressable>
           <Pressable
-            style={styles.headerBtn}
-            onPress={() => router.push("/(app)/profile/edit")}
+            style={[styles.headerBtn, isMandatoryLocked && styles.headerEditHighlight]}
+            onPress={openEditProfile}
           >
-            <Image source={Images.EditVector} style={styles.editIcon} resizeMode="contain" />
+            <Image
+              source={Images.EditVector}
+              style={[styles.editIcon, isMandatoryLocked && styles.editIconHighlight]}
+              resizeMode="contain"
+            />
           </Pressable>
         </View>
       </View>
+
+      {backTooltipVisible && isMandatoryLocked ? (
+        <View style={[styles.tooltipWrap, { top: top + 56 }]}>
+          <View style={styles.tooltipCaret} />
+          <View style={styles.tooltipCard}>
+            <View style={styles.tooltipHeader}>
+              <Ionicons name="alert-circle" size={18} color="#F59E0B" />
+              <Text style={styles.tooltipTitle}>{t("Mandatory fields required")}</Text>
+              <Pressable onPress={() => setBackTooltipVisible(false)} hitSlop={8}>
+                <Ionicons name="close" size={16} color="#D1D5DB" />
+              </Pressable>
+            </View>
+            <Text style={styles.tooltipText}>
+              {t("Please fill and save these mandatory fields before going back:")}{" "}
+              <Text style={styles.tooltipFields}>{missingLabelsText}</Text>
+            </Text>
+            <Pressable style={styles.tooltipAction} onPress={openEditProfile}>
+              <Text style={styles.tooltipActionText}>{t("Complete now")}</Text>
+              <Ionicons name="arrow-forward" size={14} color={AppColors.white} />
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
 
       <ScrollView
         showsVerticalScrollIndicator={false}
@@ -380,6 +538,29 @@ export default function ProfileScreen() {
             </Text>
           </View>
         </View>
+
+        {isMandatoryLocked ? (
+          <View style={styles.mandatoryBanner}>
+            <View style={styles.mandatoryBannerTop}>
+              <View style={styles.mandatoryBannerIcon}>
+                <Ionicons name="warning-outline" size={20} color="#B45309" />
+              </View>
+              <View style={styles.mandatoryBannerCopy}>
+                <Text style={styles.mandatoryBannerTitle}>
+                  {t("Complete your profile")}
+                </Text>
+                <Text style={styles.mandatoryBannerDesc}>
+                  {t("Please fill and save your mandatory details to continue:")}{" "}
+                  <Text style={styles.mandatoryBannerMissing}>{missingLabelsText}</Text>
+                </Text>
+              </View>
+            </View>
+            <Pressable style={styles.mandatoryBannerBtn} onPress={openEditProfile}>
+              <Ionicons name="create-outline" size={16} color={AppColors.white} />
+              <Text style={styles.mandatoryBannerBtnText}>{t("Complete now")}</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         <Pressable
           style={styles.uploadDocsRow}
@@ -422,14 +603,17 @@ export default function ProfileScreen() {
         <Text style={styles.sectionTitle}>{t("Personal Details")}</Text>
 
         <View style={styles.detailsList}>
-          {rows.map((row, index) => (
-            <View key={row.key}>
-              {row.section ? (
-                <Text style={[styles.groupTitle, index > 0 && styles.groupTitleSpaced]}>
-                  {row.section}
-                </Text>
-              ) : null}
-              <View style={[styles.row, index === rows.length - 1 && styles.rowLast]}>
+          {rows.map((row, index) => {
+            const isMandatory = isMedewerker && mandatoryFieldSet.has(row.key);
+            const isMissing = isMandatory && missingFieldSet.has(row.key);
+            const rowContent = (
+              <View
+                style={[
+                  styles.row,
+                  index === rows.length - 1 && styles.rowLast,
+                  isMissing && styles.rowMissing,
+                ]}
+              >
                 <DetailIcon
                   source={row.icon}
                   ionicon={row.ionicon}
@@ -437,8 +621,31 @@ export default function ProfileScreen() {
                   tintColor={row.iconColor}
                 />
                 <View style={styles.rowBody}>
-                  <Text style={styles.rowLabel}>{row.label}</Text>
-                  {row.isMap ? (
+                  <View style={styles.rowLabelWrap}>
+                    <Text style={styles.rowLabel}>{row.label}</Text>
+                    {isMandatory ? (
+                      <View
+                        style={[
+                          styles.mandatoryPill,
+                          isMissing ? styles.mandatoryPillMissing : styles.mandatoryPillDone,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.mandatoryPillText,
+                            isMissing
+                              ? styles.mandatoryPillTextMissing
+                              : styles.mandatoryPillTextDone,
+                          ]}
+                        >
+                          {isMissing ? t("Required") : t("Completed")}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  {isMissing ? (
+                    <Text style={styles.rowMissingValue}>{t("Tap to fill")}</Text>
+                  ) : row.isMap ? (
                     <Pressable onPress={() => openMapsAddress(row.value)}>
                       <Text style={styles.rowLink}>{row.value}</Text>
                     </Pressable>
@@ -446,10 +653,33 @@ export default function ProfileScreen() {
                     <Text style={styles.rowValue}>{row.value}</Text>
                   )}
                 </View>
+                {isMissing ? (
+                  <Ionicons name="chevron-forward" size={18} color="#B45309" />
+                ) : null}
               </View>
-            </View>
-          ))}
+            );
+
+            return (
+              <View key={row.key}>
+                {row.section ? (
+                  <Text style={[styles.groupTitle, index > 0 && styles.groupTitleSpaced]}>
+                    {row.section}
+                  </Text>
+                ) : null}
+                {isMissing ? (
+                  <Pressable onPress={openEditProfile}>{rowContent}</Pressable>
+                ) : (
+                  rowContent
+                )}
+              </View>
+            );
+          })}
         </View>
+
+        <Pressable style={styles.logoutBtn} onPress={handleLogout}>
+          <Ionicons name="log-out-outline" size={20} color="#DC2626" />
+          <Text style={styles.logoutBtnText}>{t("Logout")}</Text>
+        </Pressable>
       </ScrollView>
     </View>
   );
@@ -662,5 +892,195 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     color: AppColors.primary,
     textDecorationLine: "underline",
+  },
+  headerBtnLocked: {
+    opacity: 0.65,
+  },
+  backIconLocked: {
+    tintColor: AppColors.subtitle,
+  },
+  headerEditHighlight: {
+    backgroundColor: AppColors.primary,
+    borderColor: AppColors.primary,
+  },
+  editIconHighlight: {
+    tintColor: AppColors.white,
+  },
+  tooltipWrap: {
+    position: "absolute",
+    left: LIST_UI.screenPadding,
+    right: LIST_UI.screenPadding,
+    zIndex: 50,
+  },
+  tooltipCaret: {
+    width: 12,
+    height: 12,
+    backgroundColor: "#1F2937",
+    transform: [{ rotate: "45deg" }],
+    marginLeft: 14,
+    marginBottom: -6,
+  },
+  tooltipCard: {
+    backgroundColor: "#1F2937",
+    borderRadius: 12,
+    padding: 14,
+    gap: 8,
+    shadowColor: "#000",
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
+  },
+  tooltipHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  tooltipTitle: {
+    flex: 1,
+    fontFamily: FONTS.LexendSemiBold,
+    fontSize: 13,
+    color: AppColors.white,
+  },
+  tooltipText: {
+    fontFamily: FONTS.LexendRegular,
+    fontSize: 12,
+    lineHeight: 18,
+    color: "#E5E7EB",
+  },
+  tooltipFields: {
+    fontFamily: FONTS.LexendSemiBold,
+    color: "#FCD34D",
+  },
+  tooltipAction: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: AppColors.primary,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    marginTop: 2,
+  },
+  tooltipActionText: {
+    fontFamily: FONTS.LexendSemiBold,
+    fontSize: 12,
+    color: AppColors.white,
+  },
+  mandatoryBanner: {
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#F59E0B",
+    borderRadius: 12,
+    padding: 14,
+    gap: 12,
+    marginBottom: 18,
+  },
+  mandatoryBannerTop: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+  },
+  mandatoryBannerIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: "#FEF3C7",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  mandatoryBannerCopy: {
+    flex: 1,
+    gap: 3,
+  },
+  mandatoryBannerTitle: {
+    fontFamily: FONTS.LexendSemiBold,
+    fontSize: 14,
+    color: "#92400E",
+  },
+  mandatoryBannerDesc: {
+    fontFamily: FONTS.LexendRegular,
+    fontSize: 12,
+    lineHeight: 18,
+    color: "#78350F",
+  },
+  mandatoryBannerMissing: {
+    fontFamily: FONTS.LexendSemiBold,
+    color: "#B45309",
+  },
+  mandatoryBannerBtn: {
+    backgroundColor: AppColors.primary,
+    borderRadius: 8,
+    minHeight: 40,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  mandatoryBannerBtnText: {
+    fontFamily: FONTS.LexendSemiBold,
+    fontSize: 13,
+    color: AppColors.white,
+  },
+  rowMissing: {
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#F59E0B",
+    borderStyle: "solid",
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    marginVertical: 4,
+    alignItems: "center",
+  },
+  rowLabelWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+    marginBottom: 2,
+  },
+  mandatoryPill: {
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  mandatoryPillMissing: {
+    backgroundColor: "#FEE2E2",
+  },
+  mandatoryPillDone: {
+    backgroundColor: "#DCFCE7",
+  },
+  mandatoryPillText: {
+    fontFamily: FONTS.LexendSemiBold,
+    fontSize: 10,
+  },
+  mandatoryPillTextMissing: {
+    color: "#B91C1C",
+  },
+  mandatoryPillTextDone: {
+    color: "#15803D",
+  },
+  rowMissingValue: {
+    fontFamily: FONTS.LexendMedium,
+    fontSize: 13,
+    color: "#B45309",
+  },
+  logoutBtn: {
+    marginTop: 24,
+    height: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#FCA5A5",
+    backgroundColor: "#FEF2F2",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  logoutBtnText: {
+    fontFamily: FONTS.LexendSemiBold,
+    fontSize: 14,
+    color: "#DC2626",
   },
 });

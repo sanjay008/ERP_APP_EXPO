@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Platform,
@@ -9,7 +9,7 @@ import {
 } from "react-native";
 import DateTimePicker, { type DateTimePickerEvent } from "@react-native-community/datetimepicker";
 import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import AuthButton from "../../Components/Auth/AuthButton";
 import AuthInput from "../../Components/Auth/AuthInput";
@@ -32,6 +32,13 @@ import { getData } from "../../utils/storeData";
 import { pickProfileImage } from "../../utils/profileImagePicker";
 import { getApiErrorMessage, isValidEmail } from "../../utils/validation";
 import { mergeApiCountries } from "../../utils/countryListHelper";
+import {
+  hasMandatoryValue,
+  hasMandatoryWhatsapp,
+  isMedewerkerRole,
+  needsDocumentCompletion,
+  needsMedewerkerProfileCompletion,
+} from "../../utils/employeeProfileGuard";
 import { useScreenInsets } from "../../utils/screenInsets";
 import { AppColors } from "../../utils/theme";
 import { FONTS } from "../../utils/FONTS";
@@ -60,14 +67,22 @@ type MaritalOption = { id: string | number; name: string };
 export default function EditProfileScreen() {
   const { t } = useTranslation();
   const router = useRouter();
+  const params = useLocalSearchParams<{ onboarding?: string }>();
+  const isPhase2Focus = params.onboarding === "phase2";
   const { top, scrollPadding } = useScreenInsets();
   const { setToast } = useContext(RegisterBackContext);
+
+  const scrollRef = useRef<KeyboardAwareScrollView | null>(null);
+  const fieldOffsetsRef = useRef<Record<string, number>>({});
+  const hasAutoScrolledRef = useRef(false);
 
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [userId, setUserId] = useState<number | string>("");
   const [verifyToken, setVerifyToken] = useState("");
+  const [userRole, setUserRole] = useState("");
   const [existingImageUri, setExistingImageUri] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const [salutation, setSalutation] = useState("");
   const [firstName, setFirstName] = useState("");
@@ -175,6 +190,7 @@ export default function EditProfileScreen() {
 
       setUserId(user?.id ?? "");
       setVerifyToken(user?.verify_token ?? "");
+      setUserRole(String(user?.role ?? ""));
       setExistingImageUri(user?.profile_image || relaties?.file_path || null);
       setSalutation(relaties?.aanhef || "");
       setFirstName(relaties?.voornaam || "");
@@ -235,12 +251,99 @@ export default function EditProfileScreen() {
     if (result.ok) setProfileImage(result.asset);
   };
 
-  const handleSave = async () => {
-    if (!email.trim() || !isValidEmail(email)) {
-      setToast({ top: 45, text: t("Please enter a valid email"), type: "error", visible: true });
+  const isMedewerker = isMedewerkerRole(userRole);
+
+  useEffect(() => {
+    if (initialLoading || !isMedewerker || hasAutoScrolledRef.current) {
       return;
     }
 
+    const order: Array<{ key: string; filled: boolean }> = isPhase2Focus
+      ? [
+          { key: "birthPlace", filled: hasMandatoryValue(birthPlace) },
+          { key: "birthDate", filled: hasMandatoryValue(birthDate) },
+          { key: "nationality", filled: hasMandatoryValue(nationalityName) },
+          { key: "iban", filled: hasMandatoryValue(iban) },
+          { key: "marital", filled: hasMandatoryValue(maritalStatusName) },
+          { key: "bsn", filled: hasMandatoryValue(bsn) },
+        ]
+      : [
+          {
+            key: "firstName",
+            filled: hasMandatoryValue(firstName) || hasMandatoryValue(lastName),
+          },
+          { key: "email", filled: hasMandatoryValue(email) && isValidEmail(email) },
+          { key: "whatsapp", filled: hasMandatoryWhatsapp(whatsappNumber) },
+          { key: "address", filled: hasMandatoryValue(address) },
+        ];
+
+    const firstMissing = order.find((item) => !item.filled);
+    if (!firstMissing) return;
+
+    const timer = setTimeout(() => {
+      const y = fieldOffsetsRef.current[firstMissing.key];
+      if (typeof y === "number" && scrollRef.current) {
+        hasAutoScrolledRef.current = true;
+        scrollRef.current.scrollToPosition(0, Math.max(0, y - 24), true);
+      }
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [
+    initialLoading,
+    isMedewerker,
+    isPhase2Focus,
+    firstName,
+    lastName,
+    email,
+    whatsappNumber,
+    address,
+    birthPlace,
+    birthDate,
+    nationalityName,
+    iban,
+    maritalStatusName,
+    bsn,
+  ]);
+
+  const clearError = (key: string) => {
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const handleSave = async () => {
+    const nextErrors: Record<string, string> = {};
+
+    if (isMedewerker && !hasMandatoryValue(firstName) && !hasMandatoryValue(lastName)) {
+      nextErrors.firstName = t("Please enter your name");
+    }
+    if (!email.trim() || !isValidEmail(email)) {
+      nextErrors.email = t("Please enter a valid email");
+    }
+    if (isMedewerker && !hasMandatoryWhatsapp(whatsappNumber)) {
+      nextErrors.whatsapp = t("Please enter a valid WhatsApp number");
+    }
+    if (isMedewerker && !hasMandatoryValue(address)) {
+      nextErrors.address = t("Please enter your address");
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      const firstKey = Object.keys(nextErrors)[0];
+      const firstMsg = Object.values(nextErrors)[0];
+      const y = fieldOffsetsRef.current[firstKey];
+      if (typeof y === "number" && scrollRef.current) {
+        scrollRef.current.scrollToPosition(0, Math.max(0, y - 24), true);
+      }
+      setToast({ top: 45, text: firstMsg, type: "error", visible: true });
+      return;
+    }
+
+    setFieldErrors({});
     setLoading(true);
     try {
       const response = await updateProfileDetails({
@@ -271,7 +374,16 @@ export default function EditProfileScreen() {
 
       if (response?.status) {
         setToast({ top: 45, text: t("Profile updated successfully"), type: "success", visible: true });
-        router.back();
+        const latestUserData = (await getData("USERDATA")) ?? response;
+        if (needsMedewerkerProfileCompletion(latestUserData)) {
+          router.replace("/(app)/profile");
+        } else if (needsDocumentCompletion(latestUserData)) {
+          router.replace("/(app)/documents");
+        } else if (router.canGoBack()) {
+          router.back();
+        } else {
+          router.replace("/(app)/(tabs)/menu");
+        }
       } else {
         setToast({
           top: 45,
@@ -329,6 +441,7 @@ export default function EditProfileScreen() {
       <ScreenHeader title={t("Edit Profile")} onBack={() => router.back()} />
 
       <KeyboardAwareScrollView
+        ref={scrollRef}
         contentContainerStyle={[styles.content, { paddingBottom: scrollPadding }]}
         keyboardShouldPersistTaps="handled"
       >
@@ -347,6 +460,14 @@ export default function EditProfileScreen() {
           <Text style={styles.changePhoto}>{t("Change photo")}</Text>
         </Pressable>
 
+        {isMedewerker ? (
+          <View style={styles.mandatoryNotice}>
+            <Text style={styles.mandatoryNoticeText}>
+              {t("Fields marked with * are mandatory for employees.")}
+            </Text>
+          </View>
+        ) : null}
+
         <FormSelectField
           label={t("Aanhef")}
           placeholder={t("Select")}
@@ -354,16 +475,73 @@ export default function EditProfileScreen() {
           onPress={() => setActiveSheet("salutation")}
         />
 
-        <AuthInput label={t("Voornaam")} value={firstName} onChangeText={setFirstName} />
+        <View
+          onLayout={(e) => {
+            fieldOffsetsRef.current.firstName = e.nativeEvent.layout.y;
+          }}
+          style={
+            isMedewerker && !hasMandatoryValue(firstName) && !hasMandatoryValue(lastName)
+              ? styles.phase2HighlightWrap
+              : undefined
+          }
+        >
+          {isMedewerker && !hasMandatoryValue(firstName) && !hasMandatoryValue(lastName) ? (
+            <View style={styles.requiredBadgeRow}>
+              <View style={styles.requiredBadge}>
+                <Text style={styles.requiredBadgeText}>{t("Required")}</Text>
+              </View>
+            </View>
+          ) : null}
+          <AuthInput
+            label={t("Voornaam")}
+            required={isMedewerker}
+            value={firstName}
+            onChangeText={(text) => {
+              setFirstName(text);
+              clearError("firstName");
+            }}
+            error={fieldErrors.firstName}
+          />
+        </View>
         <AuthInput label={t("Voorvoegsel")} value={middleName} onChangeText={setMiddleName} />
-        <AuthInput label={t("Achternaam")} value={lastName} onChangeText={setLastName} />
         <AuthInput
-          label={t("E-mailadres")}
-          value={email}
-          onChangeText={setEmail}
-          keyboardType="email-address"
-          autoCapitalize="none"
+          label={t("Achternaam")}
+          value={lastName}
+          onChangeText={(text) => {
+            setLastName(text);
+            clearError("firstName");
+          }}
         />
+        <View
+          onLayout={(e) => {
+            fieldOffsetsRef.current.email = e.nativeEvent.layout.y;
+          }}
+          style={
+            isMedewerker && (!hasMandatoryValue(email) || !isValidEmail(email))
+              ? styles.phase2HighlightWrap
+              : undefined
+          }
+        >
+          {isMedewerker && (!hasMandatoryValue(email) || !isValidEmail(email)) ? (
+            <View style={styles.requiredBadgeRow}>
+              <View style={styles.requiredBadge}>
+                <Text style={styles.requiredBadgeText}>{t("Required")}</Text>
+              </View>
+            </View>
+          ) : null}
+          <AuthInput
+            label={t("E-mailadres")}
+            required={isMedewerker}
+            value={email}
+            onChangeText={(text) => {
+              setEmail(text);
+              clearError("email");
+            }}
+            keyboardType="email-address"
+            autoCapitalize="none"
+            error={fieldErrors.email}
+          />
+        </View>
         <AuthInput
           label={t("Prive E-mailadres")}
           value={privateEmail}
@@ -371,16 +549,42 @@ export default function EditProfileScreen() {
           keyboardType="email-address"
           autoCapitalize="none"
         />
-        <View style={styles.phoneField}>
-          <Text style={authTypography.label}>{t("WhatsApp-nummer")}</Text>
+        <View
+          onLayout={(e) => {
+            fieldOffsetsRef.current.whatsapp = e.nativeEvent.layout.y;
+          }}
+          style={[
+            styles.phoneField,
+            isMedewerker && !hasMandatoryWhatsapp(whatsappNumber)
+              ? styles.phase2HighlightWrap
+              : null,
+          ]}
+        >
+          {isMedewerker && !hasMandatoryWhatsapp(whatsappNumber) ? (
+            <View style={styles.requiredBadgeRow}>
+              <View style={styles.requiredBadge}>
+                <Text style={styles.requiredBadgeText}>{t("Required")}</Text>
+              </View>
+            </View>
+          ) : null}
+          <Text style={authTypography.label}>
+            {t("WhatsApp-nummer")}
+            {isMedewerker ? <Text style={authTypography.required}> *</Text> : null}
+          </Text>
           <CountryPicker
             value={whatsappNumber}
-            setValue={setWhatsappNumber}
+            setValue={(val) => {
+              setWhatsappNumber(val);
+              clearError("whatsapp");
+            }}
             countryCode={countryCode}
             countries={mergedPhoneCountries}
             placeholder={t("Enter whatsapp number")}
             onSelect={(country) => setCountryCode(country.countrycode)}
           />
+          {fieldErrors.whatsapp ? (
+            <Text style={authTypography.error}>{fieldErrors.whatsapp}</Text>
+          ) : null}
         </View>
         <View style={styles.phoneField}>
           <Text style={authTypography.label}>{t("Telefoon")}</Text>
@@ -393,26 +597,89 @@ export default function EditProfileScreen() {
             onSelect={(country) => setPhoneCountryCode(country.countrycode)}
           />
         </View>
-        <GooglePlacesField
-          label={t("Adres")}
-          value={address}
-          onChangeText={setAddress}
-          placeholder={t("Enter address")}
-          containerStyle={{ marginBottom: 0 }}
-        />
-        <GooglePlacesField
-          label={t("Geboorteplaats")}
-          value={birthPlace}
-          onChangeText={setBirthPlace}
-          placeholder={t("Enter birth place")}
-          types="(cities)"
-          containerStyle={{ marginBottom: 0 }}
-        />
+        <View
+          onLayout={(e) => {
+            fieldOffsetsRef.current.address = e.nativeEvent.layout.y;
+          }}
+          style={
+            isMedewerker && !hasMandatoryValue(address)
+              ? styles.phase2HighlightWrap
+              : undefined
+          }
+        >
+          {isMedewerker && !hasMandatoryValue(address) ? (
+            <View style={styles.requiredBadgeRow}>
+              <View style={styles.requiredBadge}>
+                <Text style={styles.requiredBadgeText}>{t("Required")}</Text>
+              </View>
+            </View>
+          ) : null}
+          <GooglePlacesField
+            label={t("Adres")}
+            required={isMedewerker}
+            value={address}
+            onChangeText={(text) => {
+              setAddress(text);
+              clearError("address");
+            }}
+            placeholder={t("Enter address")}
+            error={fieldErrors.address}
+            containerStyle={{ marginBottom: 0 }}
+          />
+        </View>
+        <View
+          onLayout={(e) => {
+            fieldOffsetsRef.current.birthPlace = e.nativeEvent.layout.y;
+          }}
+          style={
+            isMedewerker && !hasMandatoryValue(birthPlace)
+              ? styles.phase2HighlightWrap
+              : undefined
+          }
+        >
+          {isMedewerker && !hasMandatoryValue(birthPlace) ? (
+            <View style={styles.requiredBadgeRow}>
+              <View style={styles.requiredBadge}>
+                <Text style={styles.requiredBadgeText}>{t("Required")}</Text>
+              </View>
+            </View>
+          ) : null}
+          <GooglePlacesField
+            label={t("Geboorteplaats")}
+            required={isMedewerker}
+            value={birthPlace}
+            onChangeText={setBirthPlace}
+            placeholder={t("Enter birth place")}
+            types="(cities)"
+            containerStyle={{ marginBottom: 0 }}
+          />
+        </View>
 
-        <Pressable style={styles.dateField} onPress={() => setDatePickerOpen(true)}>
-          <Text style={styles.dateLabel}>{t("Geboortedatum")}</Text>
-          <Text style={styles.dateValue}>{birthDate || t("Select date")}</Text>
-        </Pressable>
+        <View
+          onLayout={(e) => {
+            fieldOffsetsRef.current.birthDate = e.nativeEvent.layout.y;
+          }}
+          style={
+            isMedewerker && !hasMandatoryValue(birthDate)
+              ? styles.phase2HighlightWrap
+              : undefined
+          }
+        >
+          {isMedewerker && !hasMandatoryValue(birthDate) ? (
+            <View style={styles.requiredBadgeRow}>
+              <View style={styles.requiredBadge}>
+                <Text style={styles.requiredBadgeText}>{t("Required")}</Text>
+              </View>
+            </View>
+          ) : null}
+          <Pressable style={styles.dateField} onPress={() => setDatePickerOpen(true)}>
+            <Text style={styles.dateLabel}>
+              {t("Geboortedatum")}
+              {isMedewerker ? <Text style={styles.requiredStar}> *</Text> : null}
+            </Text>
+            <Text style={styles.dateValue}>{birthDate || t("Select date")}</Text>
+          </Pressable>
+        </View>
 
         {datePickerOpen ? (
           <DateTimePicker
@@ -427,23 +694,107 @@ export default function EditProfileScreen() {
           />
         ) : null}
 
-        <FormSelectField
-          label={t("Nationaliteit")}
-          placeholder={t("Kies Nationaliteit")}
-          value={nationalityName}
-          onPress={() => setActiveSheet("nationality")}
-        />
+        <View
+          onLayout={(e) => {
+            fieldOffsetsRef.current.nationality = e.nativeEvent.layout.y;
+          }}
+          style={
+            isMedewerker && !hasMandatoryValue(nationalityName)
+              ? styles.phase2HighlightWrap
+              : undefined
+          }
+        >
+          {isMedewerker && !hasMandatoryValue(nationalityName) ? (
+            <View style={styles.requiredBadgeRow}>
+              <View style={styles.requiredBadge}>
+                <Text style={styles.requiredBadgeText}>{t("Required")}</Text>
+              </View>
+            </View>
+          ) : null}
+          <FormSelectField
+            label={t("Nationaliteit")}
+            required={isMedewerker}
+            placeholder={t("Kies Nationaliteit")}
+            value={nationalityName}
+            onPress={() => setActiveSheet("nationality")}
+          />
+        </View>
 
-        <AuthInput label={t("IBAN")} value={iban} onChangeText={setIban} />
+        <View
+          onLayout={(e) => {
+            fieldOffsetsRef.current.iban = e.nativeEvent.layout.y;
+          }}
+          style={
+            isMedewerker && !hasMandatoryValue(iban)
+              ? styles.phase2HighlightWrap
+              : undefined
+          }
+        >
+          {isMedewerker && !hasMandatoryValue(iban) ? (
+            <View style={styles.requiredBadgeRow}>
+              <View style={styles.requiredBadge}>
+                <Text style={styles.requiredBadgeText}>{t("Required")}</Text>
+              </View>
+            </View>
+          ) : null}
+          <AuthInput
+            label={t("IBAN")}
+            required={isMedewerker}
+            value={iban}
+            onChangeText={setIban}
+          />
+        </View>
 
-        <FormSelectField
-          label={t("Burgerlijke staat")}
-          placeholder={t("Select")}
-          value={maritalStatusName}
-          onPress={() => setActiveSheet("marital")}
-        />
+        <View
+          onLayout={(e) => {
+            fieldOffsetsRef.current.marital = e.nativeEvent.layout.y;
+          }}
+          style={
+            isMedewerker && !hasMandatoryValue(maritalStatusName)
+              ? styles.phase2HighlightWrap
+              : undefined
+          }
+        >
+          {isMedewerker && !hasMandatoryValue(maritalStatusName) ? (
+            <View style={styles.requiredBadgeRow}>
+              <View style={styles.requiredBadge}>
+                <Text style={styles.requiredBadgeText}>{t("Required")}</Text>
+              </View>
+            </View>
+          ) : null}
+          <FormSelectField
+            label={t("Burgerlijke staat")}
+            required={isMedewerker}
+            placeholder={t("Select")}
+            value={maritalStatusName}
+            onPress={() => setActiveSheet("marital")}
+          />
+        </View>
 
-        <AuthInput label={t("Burgerservicenummer (BSN) ")} value={bsn} onChangeText={setBsn} />
+        <View
+          onLayout={(e) => {
+            fieldOffsetsRef.current.bsn = e.nativeEvent.layout.y;
+          }}
+          style={
+            isMedewerker && !hasMandatoryValue(bsn)
+              ? styles.phase2HighlightWrap
+              : undefined
+          }
+        >
+          {isMedewerker && !hasMandatoryValue(bsn) ? (
+            <View style={styles.requiredBadgeRow}>
+              <View style={styles.requiredBadge}>
+                <Text style={styles.requiredBadgeText}>{t("Required")}</Text>
+              </View>
+            </View>
+          ) : null}
+          <AuthInput
+            label={t("Burgerservicenummer (BSN) ")}
+            required={isMedewerker}
+            value={bsn}
+            onChangeText={setBsn}
+          />
+        </View>
         <AuthInput
           label={t("Document nr (ID/Paspoort)")}
           value={documentNumber}
@@ -539,5 +890,48 @@ const styles = StyleSheet.create({
   },
   phoneField: {
     zIndex: 20,
+  },
+  mandatoryNotice: {
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#F59E0B",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  mandatoryNoticeText: {
+    fontFamily: FONTS.LexendMedium,
+    fontSize: 12,
+    lineHeight: 18,
+    color: "#92400E",
+  },
+  phase2HighlightWrap: {
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#F59E0B",
+    borderRadius: 12,
+    padding: 10,
+  },
+  requiredBadgeRow: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    marginBottom: 6,
+  },
+  requiredBadge: {
+    backgroundColor: "#FEF3C7",
+    borderWidth: 1,
+    borderColor: "#F59E0B",
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  requiredBadgeText: {
+    fontFamily: FONTS.LexendMedium,
+    fontSize: 11,
+    color: "#B45309",
+  },
+  requiredStar: {
+    color: "#EF4444",
+    fontFamily: FONTS.LexendMedium,
   },
 });

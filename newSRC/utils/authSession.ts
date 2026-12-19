@@ -1,17 +1,30 @@
 import { clearAllData, getData, storeData } from "./storeData";
 import { readLogoutPreserveBundle, writeLogoutPreserveBundle } from "./multiAccountSession";
 import { authLog, summarizeUserPayload } from "./authDebug";
+import {
+  getMissingMedewerkerFields,
+  isMedewerkerRole,
+  needsDocumentCompletion,
+  needsMedewerkerProfileCompletion,
+} from "./employeeProfileGuard";
 
 export type AuthRedirect =
   | "/(app)/(tabs)/menu"
+  | "/(app)/profile"
+  | "/(app)/documents"
   | "/registration"
   | "/registration/company"
   | "/registration/profile"
   | "/onboarding";
 
 type StoredUserData = {
-  user?: { profile_image?: string | null; verify_token?: string };
+  user?: { role?: string | null; profile_image?: string | null; verify_token?: string };
   relaties?: {
+    display_name?: string | null;
+    voornaam?: string | null;
+    voorvoegsel?: string | null;
+    achternaam?: string | null;
+    mobiel?: string | number | null;
     google_maps?: string | null;
     email_adres?: string | null;
   };
@@ -24,6 +37,11 @@ export function isTokenExpiredMessage(message?: unknown): boolean {
 
 export function isProfileIncomplete(data?: StoredUserData | null): boolean {
   if (!data?.user || !data?.relaties) {
+    return false;
+  }
+
+  // Medewerker onboarding phase 1 is handled inside My Profile (/(app)/profile).
+  if (isMedewerkerRole(data.user.role)) {
     return false;
   }
 
@@ -125,8 +143,82 @@ export async function validateSessionWithServer(): Promise<boolean> {
   }
 }
 
+let inFlightUserRefresh: Promise<StoredUserPayload | null> | null = null;
+let lastUserRefreshAt = 0;
+
+/**
+ * Refresh stored USERDATA from `POST /api/get_user_data` so flags
+ * (`is_profile_complete`, `is_document_complete`, `is_extra_profile_complete`)
+ * and profile fields stay fresh in AsyncStorage.
+ * Deduplicates back-to-back startup calls unless `force: true`.
+ */
+export async function refreshStoredUserData(overrides?: {
+  token?: string | null;
+  userId?: string | number | null;
+  force?: boolean;
+}): Promise<StoredUserPayload | null> {
+  const force = Boolean(overrides?.force);
+
+  if (!force && inFlightUserRefresh) {
+    return inFlightUserRefresh;
+  }
+
+  if (!force && Date.now() - lastUserRefreshAt < 15000) {
+    return getStoredUserData();
+  }
+
+  const run = async (): Promise<StoredUserPayload | null> => {
+    const existing = await getStoredUserData();
+    const token = overrides?.token || existing?.user?.verify_token;
+    const userId = overrides?.userId ?? existing?.user?.id;
+
+    if (!token || !userId) {
+      return existing;
+    }
+
+    try {
+      const { default: apiClient } = await import("./client");
+      const { apiConstants } = await import("./apiConstants");
+      console.log("[PROFILE API] get_user_data REQ:", {
+        url: apiConstants.getUserData,
+        body: { token, user_id: userId },
+      });
+      const response = await apiClient.post(apiConstants.getUserData, {
+        token,
+        user_id: userId,
+      });
+      const body = response?.data;
+      console.log("[PROFILE API] get_user_data RES:", body);
+
+      if (body?.status && body?.data?.user) {
+        await storeData("USERDATA", body);
+        lastUserRefreshAt = Date.now();
+        authLog("refreshStoredUserData:updated", {
+          summary: summarizeUserPayload(body),
+        });
+        return body.data as StoredUserPayload;
+      }
+
+      return existing;
+    } catch (error) {
+      authLog("refreshStoredUserData:error_keep_existing", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return existing;
+    } finally {
+      inFlightUserRefresh = null;
+    }
+  };
+
+  inFlightUserRefresh = run();
+  return inFlightUserRefresh;
+}
+
 /** Decide where to send the user on cold start (after splash). */
-export async function resolveInitialRoute(): Promise<AuthRedirect> {
+export async function resolveInitialRoute(options?: {
+  refreshFromServer?: boolean;
+}): Promise<AuthRedirect> {
+  const shouldRefresh = options?.refreshFromServer !== false;
   authLog("resolveInitialRoute:start");
   const loggedIn = await isLoggedIn();
 
@@ -134,6 +226,24 @@ export async function resolveInitialRoute(): Promise<AuthRedirect> {
     const sessionValid = await validateSessionWithServer();
     authLog("resolveInitialRoute:loggedIn_branch", { sessionValid });
     if (sessionValid) {
+      const data = shouldRefresh
+        ? (await refreshStoredUserData()) ?? (await getStoredUserData())
+        : await getStoredUserData();
+      if (needsMedewerkerProfileCompletion({ data })) {
+        authLog("resolveInitialRoute:result", {
+          route: "/(app)/profile",
+          reason: "profile_not_complete",
+          missingFields: getMissingMedewerkerFields({ data }),
+        });
+        return "/(app)/profile";
+      }
+      if (needsDocumentCompletion({ data })) {
+        authLog("resolveInitialRoute:result", {
+          route: "/(app)/documents",
+          reason: "documents_not_complete",
+        });
+        return "/(app)/documents";
+      }
       authLog("resolveInitialRoute:result", { route: "/(app)/(tabs)/menu" });
       return "/(app)/(tabs)/menu";
     }

@@ -21,6 +21,10 @@ import {
 import { getApiErrorMessage, isPhoneValid, isValidEmail } from "../utils/validation";
 import { requestNotificationPermission } from "../utils/notificationService";
 import { storeData } from "../utils/storeData";
+import {
+  needsDocumentCompletion,
+  needsMedewerkerProfileCompletion,
+} from "../utils/employeeProfileGuard";
 
 export type AuthMethod = "whatsapp" | "email";
 export type AuthFlowMode = "login" | "signup";
@@ -62,12 +66,12 @@ type AuthStore = {
   selectCountryCode: (countryCode: string) => void;
   saveLanguageCountry: () => Promise<boolean>;
   submitCompany: () => Promise<boolean>;
-  submitCredentials: () => Promise<"otp" | "password" | "home" | false>;
+  submitCredentials: () => Promise<"otp" | "password" | "employee-profile" | "documents" | "home" | false>;
   submitSignupWhatsapp: () => Promise<boolean>;
-  submitOtp: (otp: string) => Promise<"profile" | "home" | "signup-profile" | false>;
+  submitOtp: (otp: string) => Promise<"employee-profile" | "documents" | "profile" | "home" | "signup-profile" | false>;
   submitSignupOtp: (otp: string) => Promise<"signup-profile" | false>;
   resendOtpCode: () => Promise<boolean>;
-  submitPassword: () => Promise<"otp" | "profile" | "home" | false>;
+  submitPassword: () => Promise<"otp" | "employee-profile" | "documents" | "profile" | "home" | false>;
 };
 
 const DEFAULT_LANGUAGE: LanguageItem = {
@@ -328,6 +332,8 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       }
 
       await persistAuthSession(response);
+      if (needsMedewerkerProfileCompletion(response)) return "employee-profile";
+      if (needsDocumentCompletion(response)) return "documents";
       return "home";
     } catch (error) {
       set({ toastMessage: getApiErrorMessage(error, i18n.t("Something went wrong")) });
@@ -413,6 +419,12 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       }
 
       await persistAuthSession(response);
+      if (needsMedewerkerProfileCompletion(response)) {
+        return "employee-profile";
+      }
+      if (needsDocumentCompletion(response)) {
+        return "documents";
+      }
       return needsProfileCompletion(response as never) ? "profile" : "home";
     } catch (error) {
       set({ toastMessage: getApiErrorMessage(error, i18n.t("Something went wrong")) });
@@ -556,6 +568,14 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       }
 
       await persistAuthSession(response);
+      if (needsMedewerkerProfileCompletion(response)) {
+        authLog("submitPassword:next", { next: "employee-profile" });
+        return "employee-profile";
+      }
+      if (needsDocumentCompletion(response)) {
+        authLog("submitPassword:next", { next: "documents" });
+        return "documents";
+      }
       const needsProfile = needsProfileCompletion(response as never);
       const next = needsProfile ? "profile" : "home";
       authLog("submitPassword:next", { next, needsProfile });

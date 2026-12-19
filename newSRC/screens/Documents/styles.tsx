@@ -381,4 +381,65 @@ export const styles = StyleSheet.create({
     justifyContent: "center",
     zIndex: 20,
   },
+  typeCardRequired: {
+    borderColor: "#F59E0B",
+  },
+  typeCardUploaded: {
+    borderColor: "#10B981",
+  },
+  typeCardExpired: {
+    borderColor: "#EF4444",
+    backgroundColor: "#FFF5F5",
+  },
+  typeTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  docTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  badgeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 4,
+    marginBottom: 2,
+  },
+  statusBadge: {
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderWidth: 1,
+  },
+  statusBadgeText: {
+    fontSize: 11,
+    fontFamily: FONTS.Medium,
+  },
+  badgeRequired: {
+    backgroundColor: "#FFFBEB",
+    borderColor: "#F59E0B",
+  },
+  badgeRequiredText: {
+    color: "#B45309",
+  },
+  badgeUploaded: {
+    backgroundColor: "#ECFDF5",
+    borderColor: "#10B981",
+  },
+  badgeUploadedText: {
+    color: "#059669",
+  },
+  badgeExpired: {
+    backgroundColor: "#FEF2F2",
+    borderColor: "#EF4444",
+  },
+  badgeExpiredText: {
+    color: "#DC2626",
+  },
 });
