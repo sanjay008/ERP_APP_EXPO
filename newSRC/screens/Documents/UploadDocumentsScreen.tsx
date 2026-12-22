@@ -3,12 +3,14 @@ import { useTranslation } from "react-i18next";
 import {
   ActivityIndicator,
   Image,
+  RefreshControl,
   ScrollView,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
-import { useFocusEffect, useRouter } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import ScreenHeader from "../../Components/ScreenHeader";
 import { RegisterBackContext } from "../../constants/GoBackContext";
 import { getApiErrorMessage } from "../../utils/validation";
@@ -41,12 +43,16 @@ import {
 export default function UploadDocumentsScreen() {
   const { t } = useTranslation();
   const router = useRouter();
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const forceUploadTab = params.tab === "upload";
   const { top, scrollPadding } = useScreenInsets();
   const { setToast } = useContext(RegisterBackContext);
 
   const [types, setTypes] = useState<QuickUploadType[]>([]);
   const [documents, setDocuments] = useState<RelatieDocument[]>([]);
+  const [activeTab, setActiveTab] = useState<"documents" | "upload">("upload");
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [openingDoc, setOpeningDoc] = useState(false);
   const [errorText, setErrorText] = useState("");
   const [previewVisible, setPreviewVisible] = useState(false);
@@ -56,14 +62,19 @@ export default function UploadDocumentsScreen() {
   const tRef = useRef(t);
   const inFlightRef = useRef(false);
   const openingRef = useRef(false);
+  const hasInitializedTabRef = useRef(false);
 
   setToastRef.current = setToast;
   tRef.current = t;
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (isPullRefresh = false) => {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
-    setLoading(true);
+    if (isPullRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     setErrorText("");
     try {
       const userData = await loadDocumentAuthUser();
@@ -98,7 +109,17 @@ export default function UploadDocumentsScreen() {
       }
 
       if (isApiSuccess(docsRes)) {
-        setDocuments(parseRelatieDocuments(docsRes));
+        const parsedDocs = parseRelatieDocuments(docsRes);
+        setDocuments(parsedDocs);
+        if (!hasInitializedTabRef.current) {
+          hasInitializedTabRef.current = true;
+          setActiveTab(
+            forceUploadTab ? "upload" : parsedDocs.length > 0 ? "documents" : "upload"
+          );
+        }
+      } else if (!hasInitializedTabRef.current) {
+        hasInitializedTabRef.current = true;
+        setActiveTab("upload");
       }
     } catch (error: any) {
       const apiMsg =
@@ -114,8 +135,13 @@ export default function UploadDocumentsScreen() {
     } finally {
       inFlightRef.current = false;
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
+
+  const onRefresh = useCallback(() => {
+    load(true);
+  }, [load]);
 
   useFocusEffect(
     useCallback(() => {
@@ -186,152 +212,262 @@ export default function UploadDocumentsScreen() {
         <ScrollView
           contentContainerStyle={[styles.content, { paddingBottom: scrollPadding }]}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              colors={["#4E83E7"]}
+              tintColor="#4E83E7"
+            />
+          }
         >
           <View style={styles.introCard}>
-            <Text style={styles.introTitle}>{t("Upload your documents")}</Text>
-            <Text style={styles.introText}>
-              {t(
-                "Select a document type and upload clear photos. Some types need front and back plus an expiry date.",
-              )}
-            </Text>
+            <View style={styles.introRow}>
+              <View style={styles.introIconWrap}>
+                <Ionicons name="folder-open-outline" size={22} color="#4E83E7" />
+              </View>
+              <View style={styles.introTexts}>
+                <Text style={styles.introTitle}>{t("Upload your documents")}</Text>
+                <Text style={styles.introText}>
+                  {t(
+                    "Select a document type and upload clear photos. Some types need front and back plus an expiry date.",
+                  )}
+                </Text>
+              </View>
+            </View>
           </View>
 
-          {errorText && !types.length ? (
-            <View style={styles.sectionCard}>
-              <Text style={styles.emptyText}>{errorText}</Text>
-              <TouchableOpacity style={styles.retryBtn} onPress={load}>
-                <Text style={styles.retryBtnText}>{t("Retry")}</Text>
+          <View style={styles.tabsRow}>
+            <TouchableOpacity
+              style={[
+                styles.tabBtn,
+                activeTab === "documents" && styles.tabBtnActive,
+              ]}
+              activeOpacity={0.85}
+              onPress={() => setActiveTab("documents")}
+            >
+              <Ionicons
+                name="document-text-outline"
+                size={16}
+                color={activeTab === "documents" ? "#4E83E7" : "#64748B"}
+              />
+              <Text
+                style={[
+                  styles.tabBtnText,
+                  activeTab === "documents" && styles.tabBtnTextActive,
+                ]}
+              >
+                {t("Documents")}
+              </Text>
+              {documents.length > 0 ? (
+                <View
+                  style={[
+                    styles.tabCountBadge,
+                    activeTab === "documents" && styles.tabCountBadgeActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tabCountText,
+                      activeTab === "documents" && styles.tabCountTextActive,
+                    ]}
+                  >
+                    {documents.length}
+                  </Text>
+                </View>
+              ) : null}
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.tabBtn,
+                activeTab === "upload" && styles.tabBtnActive,
+              ]}
+              activeOpacity={0.85}
+              onPress={() => setActiveTab("upload")}
+            >
+              <Ionicons
+                name="cloud-upload-outline"
+                size={16}
+                color={activeTab === "upload" ? "#4E83E7" : "#64748B"}
+              />
+              <Text
+                style={[
+                  styles.tabBtnText,
+                  activeTab === "upload" && styles.tabBtnTextActive,
+                ]}
+              >
+                {t("Upload")}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {errorText ? (
+            <View style={styles.errorBanner}>
+              <Ionicons name="alert-circle-outline" size={18} color="#DC2626" />
+              <Text style={styles.errorBannerText}>{errorText}</Text>
+              <TouchableOpacity
+                style={styles.errorRetryChip}
+                activeOpacity={0.85}
+                onPress={() => load(false)}
+              >
+                <Text style={styles.errorRetryText}>{t("Retry")}</Text>
               </TouchableOpacity>
             </View>
           ) : null}
 
-          {types.map((item) => {
-            const required = isRequiredDocumentType(item);
-            const uploaded = isUploadedDocumentType(item);
-            const expired = isExpiredDocument(item);
-
-            return (
-              <TouchableOpacity
-                key={item.slug || item.type}
-                style={[
-                  styles.typeCard,
-                  expired
-                    ? styles.typeCardExpired
-                    : required && !uploaded
-                      ? styles.typeCardRequired
-                      : uploaded
-                        ? styles.typeCardUploaded
-                        : null,
-                ]}
-                activeOpacity={0.85}
-                onPress={() =>
-                  router.push({
-                    pathname: "/(app)/documents/upload",
-                    params: { documentType: JSON.stringify(item) },
-                  })
-                }
-              >
-                <View style={styles.typeCardLeft}>
-                  <View style={styles.typeIconBox}>
-                    <Image source={Images.documentlogo} style={styles.typeIcon} />
-                  </View>
-                  <View style={styles.typeTexts}>
-                    <View style={styles.typeTitleRow}>
-                      <Text style={styles.typeTitle}>{t(getDocumentTypeLabel(item))}</Text>
-                    </View>
-                    {(required || uploaded || expired) ? (
-                      <View style={styles.badgeRow}>
-                        {required ? (
-                          <View style={[styles.statusBadge, styles.badgeRequired]}>
-                            <Text style={[styles.statusBadgeText, styles.badgeRequiredText]}>
-                              {t("Required")}
-                            </Text>
-                          </View>
-                        ) : null}
-                        {expired ? (
-                          <View style={[styles.statusBadge, styles.badgeExpired]}>
-                            <Text style={[styles.statusBadgeText, styles.badgeExpiredText]}>
-                              {t("Expired")}
-                            </Text>
-                          </View>
-                        ) : uploaded ? (
-                          <View style={[styles.statusBadge, styles.badgeUploaded]}>
-                            <Text style={[styles.statusBadgeText, styles.badgeUploadedText]}>
-                              {t("Uploaded")}
-                            </Text>
-                          </View>
-                        ) : null}
-                      </View>
-                    ) : null}
-                    <Text style={styles.typeSubtitle}>
-                      {buildTypeSubtitle(item)
-                        .split(" · ")
-                        .map((part) => t(part))
-                        .join(" · ")}
-                    </Text>
-                  </View>
+          {activeTab === "upload" ? (
+            <>
+              {errorText && !types.length ? (
+                <View style={styles.sectionCard}>
+                  <Text style={styles.emptyText}>{errorText}</Text>
+                  <TouchableOpacity style={styles.retryBtn} onPress={() => load(false)}>
+                    <Text style={styles.retryBtnText}>{t("Retry")}</Text>
+                  </TouchableOpacity>
                 </View>
-                <Image source={Images.RightIcon} style={styles.rightIcon} />
-              </TouchableOpacity>
-            );
-          })}
+              ) : null}
 
-          <View style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>{t("Uploaded Documents")}</Text>
-            {documents.length === 0 ? (
-              <Text style={styles.emptyText}>{t("No documents uploaded yet.")}</Text>
-            ) : (
-              documents.map((doc) => (
-                <TouchableOpacity
-                  key={String(doc.id)}
-                  style={styles.docCard}
-                  activeOpacity={0.85}
-                  onPress={() => openDocument(doc)}
-                >
-                  <View style={styles.docCardRow}>
-                    <View style={styles.docCardTexts}>
-                      <View style={styles.docTitleRow}>
-                        <Text style={styles.docTitle}>
-                          {doc.filename || doc.type || t("Document")}
-                        </Text>
-                        {isExpiredDocument(doc) ? (
-                          <View style={[styles.statusBadge, styles.badgeExpired]}>
-                            <Text style={[styles.statusBadgeText, styles.badgeExpiredText]}>
-                              {t("Expired")}
-                            </Text>
+              {types.map((item) => {
+                const required = isRequiredDocumentType(item);
+                const uploaded = isUploadedDocumentType(item);
+                const expired = isExpiredDocument(item);
+
+                return (
+                  <TouchableOpacity
+                    key={item.slug || item.type}
+                    style={[
+                      styles.typeCard,
+                      expired
+                        ? styles.typeCardExpired
+                        : required && !uploaded
+                          ? styles.typeCardRequired
+                          : uploaded
+                            ? styles.typeCardUploaded
+                            : null,
+                    ]}
+                    activeOpacity={0.85}
+                    onPress={() =>
+                      router.push({
+                        pathname: "/(app)/documents/upload",
+                        params: { documentType: JSON.stringify(item) },
+                      })
+                    }
+                  >
+                    <View style={styles.typeCardLeft}>
+                      <View style={styles.typeIconBox}>
+                        <Image source={Images.documentlogo} style={styles.typeIcon} />
+                      </View>
+                      <View style={styles.typeTexts}>
+                        <View style={styles.typeTitleRow}>
+                          <Text style={styles.typeTitle}>{t(getDocumentTypeLabel(item))}</Text>
+                        </View>
+                        {(required || uploaded || expired) ? (
+                          <View style={styles.badgeRow}>
+                            {required ? (
+                              <View style={[styles.statusBadge, styles.badgeRequired]}>
+                                <Text style={[styles.statusBadgeText, styles.badgeRequiredText]}>
+                                  {t("Required")}
+                                </Text>
+                              </View>
+                            ) : null}
+                            {expired ? (
+                              <View style={[styles.statusBadge, styles.badgeExpired]}>
+                                <Text style={[styles.statusBadgeText, styles.badgeExpiredText]}>
+                                  {t("Expired")}
+                                </Text>
+                              </View>
+                            ) : uploaded ? (
+                              <View style={[styles.statusBadge, styles.badgeUploaded]}>
+                                <Text style={[styles.statusBadgeText, styles.badgeUploadedText]}>
+                                  {t("Uploaded")}
+                                </Text>
+                              </View>
+                            ) : null}
                           </View>
                         ) : null}
+                        <Text style={styles.typeSubtitle}>
+                          {buildTypeSubtitle(item)
+                            .split(" · ")
+                            .map((part) => t(part))
+                            .join(" · ")}
+                        </Text>
                       </View>
-                      {doc.type ? (
-                        <Text style={styles.docMeta}>
-                          {t(getDocumentTypeLabel({ type: doc.type, slug: "" }))}
-                        </Text>
-                      ) : null}
-                      {doc.expire_date ? (
-                        <Text style={styles.docMeta}>
-                          {`${t("Expiry Date")}: ${doc.expire_date}`}
-                        </Text>
-                      ) : null}
-                      {doc.status_name ? (
-                        <Text style={styles.docMeta}>{doc.status_name}</Text>
-                      ) : null}
-                      {resolveDocumentFileType(doc) === "pdf" ? (
-                        <Text style={styles.docMeta}>{t("PDF")}</Text>
-                      ) : null}
                     </View>
-                    <Image
-                      source={
-                        resolveDocumentFileType(doc) === "pdf"
-                          ? Images.PdfLogo
-                          : Images.RightIcon
-                      }
-                      style={styles.rightIcon}
-                    />
+                    <Image source={Images.RightIcon} style={styles.rightIcon} />
+                  </TouchableOpacity>
+                );
+              })}
+            </>
+          ) : (
+            <View style={styles.sectionCard}>
+              <Text style={styles.sectionTitle}>{t("Uploaded Documents")}</Text>
+              {documents.length === 0 ? (
+                <View style={styles.emptyStateBox}>
+                  <View style={styles.emptyIconCircle}>
+                    <Ionicons name="document-outline" size={26} color="#94A3B8" />
                   </View>
-                </TouchableOpacity>
-              ))
-            )}
-          </View>
+                  <Text style={styles.emptyText}>{t("No documents uploaded yet.")}</Text>
+                  <TouchableOpacity
+                    style={styles.emptyUploadBtn}
+                    activeOpacity={0.85}
+                    onPress={() => setActiveTab("upload")}
+                  >
+                    <Ionicons name="cloud-upload-outline" size={16} color="#FFFFFF" />
+                    <Text style={styles.emptyUploadBtnText}>{t("Upload")}</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                documents.map((doc) => (
+                  <TouchableOpacity
+                    key={String(doc.id)}
+                    style={styles.docCard}
+                    activeOpacity={0.85}
+                    onPress={() => openDocument(doc)}
+                  >
+                    <View style={styles.docCardRow}>
+                      <View style={styles.docCardTexts}>
+                        <View style={styles.docTitleRow}>
+                          <Text style={styles.docTitle}>
+                            {doc.filename || doc.type || t("Document")}
+                          </Text>
+                          {isExpiredDocument(doc) ? (
+                            <View style={[styles.statusBadge, styles.badgeExpired]}>
+                              <Text style={[styles.statusBadgeText, styles.badgeExpiredText]}>
+                                {t("Expired")}
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
+                        {doc.type ? (
+                          <Text style={styles.docMeta}>
+                            {t(getDocumentTypeLabel({ type: doc.type, slug: "" }))}
+                          </Text>
+                        ) : null}
+                        {doc.expire_date ? (
+                          <Text style={styles.docMeta}>
+                            {`${t("Expiry Date")}: ${doc.expire_date}`}
+                          </Text>
+                        ) : null}
+                        {doc.status_name ? (
+                          <Text style={styles.docMeta}>{doc.status_name}</Text>
+                        ) : null}
+                        {resolveDocumentFileType(doc) === "pdf" ? (
+                          <Text style={styles.docMeta}>{t("PDF")}</Text>
+                        ) : null}
+                      </View>
+                      <Image
+                        source={
+                          resolveDocumentFileType(doc) === "pdf"
+                            ? Images.PdfLogo
+                            : Images.RightIcon
+                        }
+                        style={styles.rightIcon}
+                      />
+                    </View>
+                  </TouchableOpacity>
+                ))
+              )}
+            </View>
+          )}
         </ScrollView>
       </View>
 

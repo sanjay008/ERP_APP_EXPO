@@ -37,6 +37,7 @@ import {
   hasMandatoryWhatsapp,
   isMedewerkerRole,
   needsDocumentCompletion,
+  needsMedewerkerPhase2Prompt,
   needsMedewerkerProfileCompletion,
 } from "../../utils/employeeProfileGuard";
 import { useScreenInsets } from "../../utils/screenInsets";
@@ -253,6 +254,53 @@ export default function EditProfileScreen() {
 
   const isMedewerker = isMedewerkerRole(userRole);
 
+  const missingPhase1 = useMemo(() => {
+    const list: Array<{ key: string; label: string }> = [];
+    if (!hasMandatoryValue(firstName) && !hasMandatoryValue(lastName)) {
+      list.push({ key: "firstName", label: t("Naam") });
+    }
+    if (!hasMandatoryValue(email) || !isValidEmail(email)) {
+      list.push({ key: "email", label: t("E-mailadres") });
+    }
+    if (!hasMandatoryWhatsapp(whatsappNumber)) {
+      list.push({ key: "whatsapp", label: t("WhatsApp-nummer") });
+    }
+    if (!hasMandatoryValue(address)) {
+      list.push({ key: "address", label: t("Adres") });
+    }
+    return list;
+  }, [firstName, lastName, email, whatsappNumber, address, t]);
+
+  const missingPhase2 = useMemo(() => {
+    const list: Array<{ key: string; label: string }> = [];
+    if (!hasMandatoryValue(birthPlace)) {
+      list.push({ key: "birthPlace", label: t("Geboorteplaats") });
+    }
+    if (!hasMandatoryValue(birthDate)) {
+      list.push({ key: "birthDate", label: t("Geboortedatum") });
+    }
+    if (!hasMandatoryValue(nationalityName)) {
+      list.push({ key: "nationality", label: t("Nationaliteit") });
+    }
+    if (!hasMandatoryValue(iban)) {
+      list.push({ key: "iban", label: t("IBAN") });
+    }
+    if (!hasMandatoryValue(maritalStatusName)) {
+      list.push({ key: "marital", label: t("Burgerlijke staat") });
+    }
+    if (!hasMandatoryValue(bsn)) {
+      list.push({ key: "bsn", label: t("Burgerservicenummer (BSN)") });
+    }
+    return list;
+  }, [birthPlace, birthDate, nationalityName, iban, maritalStatusName, bsn, t]);
+
+  const scrollToField = useCallback((key: string) => {
+    const y = fieldOffsetsRef.current[key];
+    if (typeof y === "number" && scrollRef.current) {
+      scrollRef.current.scrollToPosition(0, Math.max(0, y - 24), true);
+    }
+  }, []);
+
   useEffect(() => {
     if (initialLoading || !isMedewerker || hasAutoScrolledRef.current) {
       return;
@@ -377,8 +425,6 @@ export default function EditProfileScreen() {
         const latestUserData = (await getData("USERDATA")) ?? response;
         if (needsMedewerkerProfileCompletion(latestUserData)) {
           router.replace("/(app)/profile");
-        } else if (needsDocumentCompletion(latestUserData)) {
-          router.replace("/(app)/documents");
         } else if (router.canGoBack()) {
           router.back();
         } else {
@@ -461,11 +507,48 @@ export default function EditProfileScreen() {
         </Pressable>
 
         {isMedewerker ? (
-          <View style={styles.mandatoryNotice}>
-            <Text style={styles.mandatoryNoticeText}>
-              {t("Fields marked with * are mandatory for employees.")}
-            </Text>
-          </View>
+          (() => {
+            const activeMissing = isPhase2Focus
+              ? missingPhase2
+              : missingPhase1.length > 0
+                ? missingPhase1
+                : missingPhase2;
+            const isPhase1Active = !isPhase2Focus && missingPhase1.length > 0;
+
+            if (activeMissing.length === 0) {
+              return (
+                <View style={styles.mandatoryNoticeDone}>
+                  <Text style={styles.mandatoryNoticeDoneText}>
+                    {t("All required fields are filled. Tap Save to continue.")}
+                  </Text>
+                </View>
+              );
+            }
+
+            return (
+              <View style={styles.mandatoryNotice}>
+                <Text style={styles.mandatoryNoticeTitle}>
+                  {isPhase1Active
+                    ? t("Complete these required fields")
+                    : t("Complete these remaining profile fields")}
+                </Text>
+                <Text style={styles.mandatoryNoticeText}>
+                  {t("Tap a field below to jump directly to it:")}
+                </Text>
+                <View style={styles.missingChipsRow}>
+                  {activeMissing.map((item) => (
+                    <Pressable
+                      key={item.key}
+                      style={styles.missingChip}
+                      onPress={() => scrollToField(item.key)}
+                    >
+                      <Text style={styles.missingChipText}>{item.label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            );
+          })()
         ) : null}
 
         <FormSelectField
@@ -895,14 +978,52 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFFBEB",
     borderWidth: 1,
     borderColor: "#F59E0B",
-    borderRadius: 10,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 6,
+  },
+  mandatoryNoticeTitle: {
+    fontFamily: FONTS.LexendSemiBold,
+    fontSize: 13,
+    color: "#92400E",
+  },
+  mandatoryNoticeText: {
+    fontFamily: FONTS.LexendRegular,
+    fontSize: 12,
+    lineHeight: 17,
+    color: "#92400E",
+  },
+  mandatoryNoticeDone: {
+    backgroundColor: "#ECFDF5",
+    borderWidth: 1,
+    borderColor: "#10B981",
+    borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
-  mandatoryNoticeText: {
+  mandatoryNoticeDoneText: {
     fontFamily: FONTS.LexendMedium,
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 12.5,
+    color: "#065F46",
+  },
+  missingChipsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 2,
+  },
+  missingChip: {
+    backgroundColor: "#FEF3C7",
+    borderWidth: 1,
+    borderColor: "#F59E0B",
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  missingChipText: {
+    fontFamily: FONTS.LexendMedium,
+    fontSize: 11.5,
     color: "#92400E",
   },
   phase2HighlightWrap: {

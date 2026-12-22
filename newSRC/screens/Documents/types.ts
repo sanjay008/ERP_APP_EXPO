@@ -226,14 +226,12 @@ export function buildUploadTypeCards(
   mobileTypes: QuickUploadType[],
   allTypes: QuickUploadType[] = [],
 ) {
-  const source = allTypes.length ? allTypes : mobileTypes;
-  const extras = allTypes.length ? mobileTypes : [];
-  const merged: QuickUploadType[] = [];
+  const source = mobileTypes.length ? mobileTypes : allTypes;
+  const result: QuickUploadType[] = [];
   const seen = new Set<string>();
-  let certificateFromApi: QuickUploadType | undefined;
 
-  [...source, ...extras].forEach((item) => {
-    if (!item || isPayslipDocumentType(item) || !isAllowedMobileDocumentType(item)) return;
+  source.forEach((item) => {
+    if (!item || (!item.slug && !item.type)) return;
     if (
       item.show_on_mobile !== undefined &&
       item.show_on_mobile !== null &&
@@ -242,26 +240,13 @@ export function buildUploadTypeCards(
     ) {
       return;
     }
-    const group = getMobileDocumentGroup(item);
-    if (group === "niwo") return;
-    if (!group || group === "certificate") {
-      if (group === "certificate" && !certificateFromApi) certificateFromApi = item;
-      return;
-    }
-    if (seen.has(group)) return;
-    seen.add(group);
-    merged.push(item);
+    const key = String(item.slug || item.type).trim().toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(item);
   });
 
-  return [...merged, toCertificateCard(certificateFromApi)].sort((left, right) => {
-    const leftIndex = MOBILE_DOCUMENT_ORDER.indexOf(
-      getMobileDocumentGroup(left) || "certificate",
-    );
-    const rightIndex = MOBILE_DOCUMENT_ORDER.indexOf(
-      getMobileDocumentGroup(right) || "certificate",
-    );
-    return leftIndex - rightIndex;
-  });
+  return result;
 }
 
 export function getDocumentUploadProgress(
@@ -316,9 +301,6 @@ export function isPdfFile(file?: { name?: string; type?: string } | null) {
 export function buildTypeSubtitle(item: QuickUploadType) {
   const parts: string[] = [];
   const minPhotos = getMinPhotos(item);
-  if (isRequiredDocumentType(item)) {
-    parts.push("Required");
-  }
   if (minPhotos === 1) {
     parts.push(isDocFlag(item.accept_pdf) ? "Photo or PDF" : "At least 1 photo");
   } else {

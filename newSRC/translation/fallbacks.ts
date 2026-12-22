@@ -540,6 +540,15 @@ export const fallbackResources = {
       "Add now": "Add now",
       Uploaded: "Uploaded",
       Expired: "Expired",
+      Documents: "Documents",
+      Upload: "Upload",
+      "Complete these required fields": "Complete these required fields",
+      "Complete these remaining profile fields": "Complete these remaining profile fields",
+      "Tap a field below to jump directly to it:": "Tap a field below to jump directly to it:",
+      "All required fields are filled. Tap Save to continue.":
+        "All required fields are filled. Tap Save to continue.",
+      "Please upload your required documents to complete your onboarding. You can also skip this for later.":
+        "Please upload your required documents to complete your onboarding. You can also skip this for later.",
       "Burgerservicenummer (BSN)": "Citizen Service Number (BSN)",
       "Please fill and save your mandatory details to continue:":
         "Please fill and save your mandatory details to continue:",
@@ -1132,6 +1141,15 @@ export const fallbackResources = {
       "Add now": "Nu aanvullen",
       Uploaded: "Geüpload",
       Expired: "Verlopen",
+      Documents: "Documenten",
+      Upload: "Uploaden",
+      "Complete these required fields": "Vul deze verplichte velden in",
+      "Complete these remaining profile fields": "Vul de overige profielvelden in",
+      "Tap a field below to jump directly to it:": "Tik op een veld om er direct naartoe te gaan:",
+      "All required fields are filled. Tap Save to continue.":
+        "Alle vereiste velden zijn ingevuld. Tik op Opslaan om door te gaan.",
+      "Please upload your required documents to complete your onboarding. You can also skip this for later.":
+        "Upload uw vereiste documenten om uw onboarding te voltooien. U kunt dit ook later doen.",
       "Burgerservicenummer (BSN)": "Burgerservicenummer (BSN)",
       "Please fill and save your mandatory details to continue:":
         "Vul en sla uw verplichte gegevens op om door te gaan:",

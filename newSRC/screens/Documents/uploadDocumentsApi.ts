@@ -174,9 +174,7 @@ export async function quickUploadDocuments(
 export function parseQuickUploadTypes(res: any): QuickUploadType[] {
   const list = res?.data?.types;
   if (!Array.isArray(list)) return [];
-  return list.filter(
-    (item) => item && (item.type || item.slug) && !isPayslipDocumentType(item),
-  );
+  return list.filter((item) => item && (item.type || item.slug));
 }
 
 export function parseDocumentTypeCards(mobileRes: any, allRes?: any) {

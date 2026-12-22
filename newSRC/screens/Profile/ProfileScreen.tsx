@@ -21,6 +21,7 @@ import {
   logoutAndPreservePreferences,
   refreshStoredUserData,
 } from "../../utils/authSession";
+import { getAppVersionLine, getOtaVersionLine } from "../../utils/appVersionMeta";
 import { FONTS } from "../../utils/FONTS";
 import { Images } from "../../utils/Images";
 import { LIST_UI } from "../../utils/connectionTheme";
@@ -680,6 +681,13 @@ export default function ProfileScreen() {
           <Ionicons name="log-out-outline" size={20} color="#DC2626" />
           <Text style={styles.logoutBtnText}>{t("Logout")}</Text>
         </Pressable>
+
+        <View style={styles.versionFooter}>
+          <Text style={styles.versionText}>{getAppVersionLine(t)}</Text>
+          <Text style={[styles.versionText, styles.otaVersionText]}>
+            {getOtaVersionLine()}
+          </Text>
+        </View>
       </ScrollView>
     </View>
   );
@@ -1082,5 +1090,19 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.LexendSemiBold,
     fontSize: 14,
     color: "#DC2626",
+  },
+  versionFooter: {
+    marginTop: 15,
+    marginBottom: 8,
+    alignItems: "center",
+  },
+  versionText: {
+    fontFamily: FONTS.LexendMedium,
+    fontSize: 13,
+    color: AppColors.black,
+    textAlign: "center",
+  },
+  otaVersionText: {
+    marginTop: 4,
   },
 });

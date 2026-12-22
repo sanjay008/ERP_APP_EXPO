@@ -5,6 +5,7 @@ import {
   getMissingMedewerkerFields,
   isMedewerkerRole,
   needsDocumentCompletion,
+  needsMedewerkerPhase2Prompt,
   needsMedewerkerProfileCompletion,
 } from "./employeeProfileGuard";
 
@@ -236,13 +237,6 @@ export async function resolveInitialRoute(options?: {
           missingFields: getMissingMedewerkerFields({ data }),
         });
         return "/(app)/profile";
-      }
-      if (needsDocumentCompletion({ data })) {
-        authLog("resolveInitialRoute:result", {
-          route: "/(app)/documents",
-          reason: "documents_not_complete",
-        });
-        return "/(app)/documents";
       }
       authLog("resolveInitialRoute:result", { route: "/(app)/(tabs)/menu" });
       return "/(app)/(tabs)/menu";

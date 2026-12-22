@@ -6,6 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import ScreenHeader from "../../Components/ScreenHeader";
 import { fetchProfileSettings, type ProfileSettings } from "../../services/profileSettingsService";
 import { getApiErrorMessage } from "../../utils/validation";
+import { getAppVersionLine, getOtaVersionLine } from "../../utils/appVersionMeta";
 import { useScreenInsets } from "../../utils/screenInsets";
 import { AppColors } from "../../utils/theme";
 import { FONTS } from "../../utils/FONTS";
@@ -102,6 +103,13 @@ export default function ProfileSettingsScreen() {
             <Ionicons name="chevron-forward" size={18} color={AppColors.subtitle} />
           </Pressable>
         ))}
+
+        <View style={styles.versionFooter}>
+          <Text style={styles.versionText}>{getAppVersionLine(t)}</Text>
+          <Text style={[styles.versionText, styles.otaVersionText]}>
+            {getOtaVersionLine()}
+          </Text>
+        </View>
       </ScrollView>
     </View>
   );
@@ -134,5 +142,19 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.LexendRegular,
     fontSize: 13,
     color: AppColors.subtitle,
+  },
+  versionFooter: {
+    marginTop: 20,
+    marginBottom: 8,
+    alignItems: "center",
+  },
+  versionText: {
+    fontFamily: FONTS.LexendMedium,
+    fontSize: 13,
+    color: AppColors.black,
+    textAlign: "center",
+  },
+  otaVersionText: {
+    marginTop: 4,
   },
 });

@@ -23,6 +23,7 @@ import { useApiErrorState } from "../../hooks/useApiErrorState";
 import ApiService from "../../utils/Apiservice";
 import { apiConstants } from "../../utils/apiConstants";
 import { logoutAndPreservePreferences } from "../../utils/authSession";
+import { getAppVersionLine, getOtaVersionLine } from "../../utils/appVersionMeta";
 import { getData } from "../../utils/storeData";
 import { useScreenInsets } from "../../utils/screenInsets";
 import { AppColors } from "../../utils/theme";
@@ -267,10 +268,18 @@ export default function HomeScreen() {
             />
           }
           ListFooterComponent={
-            <Pressable style={styles.logoutFooterBtn} onPress={confirmLogout}>
-              <Ionicons name="log-out-outline" size={20} color={AppColors.white} />
-              <Text style={styles.logoutFooterText}>{t("Uitloggen")}</Text>
-            </Pressable>
+            <View>
+              <Pressable style={styles.logoutFooterBtn} onPress={confirmLogout}>
+                <Ionicons name="log-out-outline" size={20} color={AppColors.white} />
+                <Text style={styles.logoutFooterText}>{t("Uitloggen")}</Text>
+              </Pressable>
+              <View style={styles.versionFooter}>
+                <Text style={styles.versionText}>{getAppVersionLine(t)}</Text>
+                <Text style={[styles.versionText, styles.otaVersionText]}>
+                  {getOtaVersionLine()}
+                </Text>
+              </View>
+            </View>
           }
           ListEmptyComponent={listEmptyFeedback({
             loading,
@@ -472,5 +481,19 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.LexendSemiBold,
     fontSize: 15,
     color: AppColors.white,
+  },
+  versionFooter: {
+    marginTop: 15,
+    marginBottom: 8,
+    alignItems: "center",
+  },
+  versionText: {
+    fontFamily: FONTS.LexendMedium,
+    fontSize: 13,
+    color: AppColors.black,
+    textAlign: "center",
+  },
+  otaVersionText: {
+    marginTop: 4,
   },
 });

@@ -231,8 +231,53 @@ export function getMissingMedewerkerPhase2Fields(raw: unknown): Phase2EmployeeFi
   return missing;
 }
 
+const skippedPhase2Users = new Set<string>();
+const skippedDocsUsers = new Set<string>();
+
+function getSessionUserId(raw: unknown): string {
+  const { user } = unwrapSession(raw);
+  return String(user?.id ?? "default");
+}
+
+export function isPhase2SkippedThisLaunch(raw: unknown): boolean {
+  return skippedPhase2Users.has(getSessionUserId(raw));
+}
+
+export function markPhase2SkippedThisLaunch(userId: string) {
+  skippedPhase2Users.add(userId);
+}
+
+export function resetPhase2PromptForSession() {
+  skippedPhase2Users.clear();
+}
+
+export function isDocsPromptSkippedThisLaunch(raw: unknown): boolean {
+  return skippedDocsUsers.has(getSessionUserId(raw));
+}
+
+export function markDocsPromptSkippedThisLaunch(userId: string) {
+  skippedDocsUsers.add(userId);
+}
+
+export function resetDocsPromptForSession() {
+  skippedDocsUsers.clear();
+}
+
+export function needsDocumentPrompt(raw: unknown): boolean {
+  if (needsMedewerkerProfileCompletion(raw)) {
+    return false;
+  }
+  if (isDocsPromptSkippedThisLaunch(raw)) {
+    return false;
+  }
+  return needsDocumentCompletion(raw);
+}
+
 export function needsMedewerkerPhase2Prompt(raw: unknown): boolean {
-  if (needsMedewerkerProfileCompletion(raw) || needsDocumentCompletion(raw)) {
+  if (needsMedewerkerProfileCompletion(raw)) {
+    return false;
+  }
+  if (isPhase2SkippedThisLaunch(raw)) {
     return false;
   }
   const extraFlag = getExtraProfileCompleteFlag(raw);

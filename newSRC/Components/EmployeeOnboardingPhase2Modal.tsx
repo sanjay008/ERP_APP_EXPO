@@ -14,32 +14,30 @@ import { getData } from "../utils/storeData";
 import { AppColors } from "../utils/theme";
 import {
   getMissingMedewerkerPhase2Fields,
+  markDocsPromptSkippedThisLaunch,
+  markPhase2SkippedThisLaunch,
+  needsDocumentPrompt,
   needsMedewerkerPhase2Prompt,
   PHASE2_FIELD_LABEL_KEYS,
+  resetPhase2PromptForSession,
   type Phase2EmployeeField,
 } from "../utils/employeeProfileGuard";
 
-/**
- * Tracks users who already saw/skipped the Phase 2 prompt during this app launch.
- * Resets automatically on the next app start so the prompt reappears until all
- * Phase 2 relation fields are filled.
- */
-const promptedUsersThisLaunch = new Set<string>();
+export { resetPhase2PromptForSession };
 
-export function resetPhase2PromptForSession() {
-  promptedUsersThisLaunch.clear();
-}
+type PromptMode = "extra-profile" | "documents" | null;
 
 export default function EmployeeOnboardingPhase2Modal() {
   const router = useRouter();
   const pathname = usePathname();
   const { t } = useTranslation();
 
-  const [visible, setVisible] = useState(false);
+  const [mode, setMode] = useState<PromptMode>(null);
   const [missingFields, setMissingFields] = useState<Phase2EmployeeField[]>([]);
   const [userKey, setUserKey] = useState<string>("default");
+  const [docsPending, setDocsPending] = useState(false);
 
-  const checkPhase2 = useCallback(async () => {
+  const checkPrompts = useCallback(async () => {
     try {
       const userData = await getData("USERDATA");
       if (!userData) return;
@@ -48,48 +46,82 @@ export default function EmployeeOnboardingPhase2Modal() {
         userData?.data?.user?.id ?? userData?.user?.id ?? "default"
       );
 
-      if (promptedUsersThisLaunch.has(userId)) {
-        return;
-      }
+      const needExtra = needsMedewerkerPhase2Prompt(userData);
+      const needDocs = needsDocumentPrompt(userData);
 
-      if (!needsMedewerkerPhase2Prompt(userData)) {
-        return;
-      }
-
-      const missing = getMissingMedewerkerPhase2Fields(userData);
       setUserKey(userId);
-      setMissingFields(missing);
-      setVisible(true);
+      setDocsPending(needDocs);
+
+      if (needExtra) {
+        setMissingFields(getMissingMedewerkerPhase2Fields(userData));
+        setMode("extra-profile");
+        return;
+      }
+
+      if (needDocs) {
+        setMissingFields([]);
+        setMode("documents");
+        return;
+      }
+
+      setMode(null);
     } catch {
       // Ignore storage read errors
     }
   }, []);
 
   useEffect(() => {
-    checkPhase2();
-  }, [checkPhase2, pathname]);
+    checkPrompts();
+  }, [checkPrompts, pathname]);
 
   const handleLater = () => {
-    promptedUsersThisLaunch.add(userKey);
-    setVisible(false);
+    if (mode === "extra-profile") {
+      markPhase2SkippedThisLaunch(userKey);
+      if (docsPending) {
+        setMissingFields([]);
+        setMode("documents");
+      } else {
+        setMode(null);
+      }
+      return;
+    }
+
+    if (mode === "documents") {
+      markDocsPromptSkippedThisLaunch(userKey);
+      setMode(null);
+    }
   };
 
   const handleAddNow = () => {
-    promptedUsersThisLaunch.add(userKey);
-    setVisible(false);
-    router.push({
-      pathname: "/(app)/profile/edit",
-      params: { onboarding: "phase2" },
-    });
+    if (mode === "extra-profile") {
+      markPhase2SkippedThisLaunch(userKey);
+      setMode(null);
+      router.push({
+        pathname: "/(app)/profile/edit",
+        params: { onboarding: "phase2" },
+      });
+      return;
+    }
+
+    if (mode === "documents") {
+      markDocsPromptSkippedThisLaunch(userKey);
+      setMode(null);
+      router.push({
+        pathname: "/(app)/documents",
+        params: { tab: "upload" },
+      });
+    }
   };
 
-  if (!visible) {
+  if (!mode) {
     return null;
   }
 
+  const isDocsMode = mode === "documents";
+
   return (
     <Modal
-      visible={visible}
+      visible={mode != null}
       transparent
       animationType="fade"
       statusBarTranslucent
@@ -99,20 +131,26 @@ export default function EmployeeOnboardingPhase2Modal() {
         <Pressable style={styles.card} onPress={() => {}}>
           <View style={styles.iconWrap}>
             <Ionicons
-              name="person-add-outline"
+              name={isDocsMode ? "document-text-outline" : "person-add-outline"}
               size={28}
               color={AppColors.primary}
             />
           </View>
 
-          <Text style={styles.title}>{t("Finish your profile")}</Text>
+          <Text style={styles.title}>
+            {isDocsMode ? t("Upload your documents") : t("Finish your profile")}
+          </Text>
           <Text style={styles.subtitle}>
-            {t(
-              "Please complete the remaining relation details below. You can also skip this for later."
-            )}
+            {isDocsMode
+              ? t(
+                  "Please upload your required documents to complete your onboarding. You can also skip this for later."
+                )
+              : t(
+                  "Please complete the remaining relation details below. You can also skip this for later."
+                )}
           </Text>
 
-          {missingFields.length > 0 ? (
+          {!isDocsMode && missingFields.length > 0 ? (
             <View style={styles.fieldsBox}>
               {missingFields.map((field) => (
                 <View key={field} style={styles.fieldRow}>

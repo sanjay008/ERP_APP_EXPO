@@ -236,17 +236,16 @@ export default function DocumentUploadScreen() {
       }
     }
 
-    const remaining = Math.max(1, maxFiles - photos.filter(Boolean).length);
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ["images"],
       quality: 0.85,
-      allowsMultipleSelection: multiple,
-      selectionLimit: multiple ? remaining : 1,
+      allowsMultipleSelection: false,
+      selectionLimit: 1,
       exif: false,
     });
 
-    if (result.canceled || !result.assets?.length) return [];
-    return result.assets.map(assetToFile);
+    if (result.canceled || !result.assets?.[0]) return [];
+    return [assetToFile(result.assets[0])];
   };
 
   const openFiles = async (): Promise<PickedDocumentFile | null> => {

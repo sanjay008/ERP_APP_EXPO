@@ -23,6 +23,7 @@ import { requestNotificationPermission } from "../utils/notificationService";
 import { storeData } from "../utils/storeData";
 import {
   needsDocumentCompletion,
+  needsMedewerkerPhase2Prompt,
   needsMedewerkerProfileCompletion,
 } from "../utils/employeeProfileGuard";
 
@@ -333,7 +334,6 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
 
       await persistAuthSession(response);
       if (needsMedewerkerProfileCompletion(response)) return "employee-profile";
-      if (needsDocumentCompletion(response)) return "documents";
       return "home";
     } catch (error) {
       set({ toastMessage: getApiErrorMessage(error, i18n.t("Something went wrong")) });
@@ -421,9 +421,6 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       await persistAuthSession(response);
       if (needsMedewerkerProfileCompletion(response)) {
         return "employee-profile";
-      }
-      if (needsDocumentCompletion(response)) {
-        return "documents";
       }
       return needsProfileCompletion(response as never) ? "profile" : "home";
     } catch (error) {
@@ -571,10 +568,6 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       if (needsMedewerkerProfileCompletion(response)) {
         authLog("submitPassword:next", { next: "employee-profile" });
         return "employee-profile";
-      }
-      if (needsDocumentCompletion(response)) {
-        authLog("submitPassword:next", { next: "documents" });
-        return "documents";
       }
       const needsProfile = needsProfileCompletion(response as never);
       const next = needsProfile ? "profile" : "home";
