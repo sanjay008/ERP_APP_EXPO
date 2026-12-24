@@ -19,8 +19,11 @@ import { useTranslation } from "react-i18next";
 import LanguageChange from "../../Components/LanguageChange";
 import ListScreenBody, { listEmptyFeedback } from "../../Components/ListScreenBody";
 import ExitAppConfirmModal from "../../Components/ExitAppConfirmModal";
+import ProjectCicoAllInOneModal from "../../Components/ProjectCicoAllInOneModal";
 import TimelineTravelCheckInOutModal from "../../Components/TimelineTravelCheckInOutModal";
+import { useAppData } from "../../context/AppDataContext";
 import { useApiErrorState } from "../../hooks/useApiErrorState";
+import { hasPermission } from "../../utils/permissionFlags";
 import {
   fetchTimelineCheckInOut,
   getEndpointAddress,
@@ -132,6 +135,10 @@ function TimelineEventCard({
 
 export default function TimelineScreen() {
   const { t } = useTranslation();
+  const { permissions } = useAppData();
+  const hasProjectCicoAllInOne =
+    hasPermission(permissions, "project_cico_all_in_one", "read") ||
+    hasPermission(permissions, "project_cico_all_in_one", "create");
   const { top, scrollPadding, fabBottom } = useScreenInsets({ includeTabBar: true });
   const { apiError, clearApiError, captureApiError } = useApiErrorState();
 
@@ -307,21 +314,38 @@ export default function TimelineScreen() {
         <Pressable
           style={[
             styles.fabBtn,
-            checkInOutStatus === "check_out" ? styles.checkOutBtn : styles.checkInBtn,
+            hasProjectCicoAllInOne
+              ? styles.checkInBtn
+              : checkInOutStatus === "check_out"
+                ? styles.checkOutBtn
+                : styles.checkInBtn,
           ]}
           onPress={() => setEmployeeModalVisible(true)}
         >
           <Text style={styles.actionBtnText}>
-            {checkInOutStatus === "check_out" ? t("Check Out") : t("Check In")}
+            {hasProjectCicoAllInOne
+              ? t("Project CICO")
+              : checkInOutStatus === "check_out"
+                ? t("Check Out")
+                : t("Check In")}
           </Text>
         </Pressable>
       </View>
 
-      <TimelineTravelCheckInOutModal
-        visible={employeeModalVisible}
-        onClose={() => setEmployeeModalVisible(false)}
-        onComplete={handleCheckInComplete}
-      />
+      {hasProjectCicoAllInOne ? (
+        <ProjectCicoAllInOneModal
+          visible={employeeModalVisible}
+          existingEntries={items}
+          onClose={() => setEmployeeModalVisible(false)}
+          onComplete={handleCheckInComplete}
+        />
+      ) : (
+        <TimelineTravelCheckInOutModal
+          visible={employeeModalVisible}
+          onClose={() => setEmployeeModalVisible(false)}
+          onComplete={handleCheckInComplete}
+        />
+      )}
 
       <ExitAppConfirmModal
         visible={exitVisible}

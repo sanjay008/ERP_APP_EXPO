@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import SelectionBottomSheet, { type SheetOption } from "./SelectionBottomSheet";
 import ProjectSendMailPhotosSheet from "./ProjectSendMailPhotosSheet";
 import {
-  collectIncludeInMailPhotoIds,
   fetchProjectDetails,
   fetchProjectFiles,
   projectPersonId,
@@ -11,6 +10,7 @@ import {
   type ProjectFilesData,
   type ProjectPerson,
 } from "../services/projectService";
+import { resolveSelectedMailPhotoIds } from "../utils/projectPhotoSelection";
 import { parseApiError } from "../utils/apiError";
 
 type ToastFn = (toast: {
@@ -122,7 +122,8 @@ export default function ProjectFormMailFlow({
       setBusy(true);
       setMailContactId(contactId);
       const files = await fetchProjectFiles(projectId);
-      if (!collectIncludeInMailPhotoIds(files).length) {
+      const selectedIds = await resolveSelectedMailPhotoIds(projectId, files);
+      if (!selectedIds.length) {
         setToast({
           top: 45,
           text: t("No photos"),
@@ -224,6 +225,7 @@ export default function ProjectFormMailFlow({
 
       <ProjectSendMailPhotosSheet
         visible={photosSheetVisible}
+        projectId={projectId}
         files={mailFiles}
         sending={busy}
         onClose={closeAll}

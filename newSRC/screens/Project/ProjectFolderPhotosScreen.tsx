@@ -13,21 +13,42 @@ import { useTranslation } from "react-i18next";
 import { Ionicons } from "@expo/vector-icons";
 import ScreenHeader from "../../Components/ScreenHeader";
 import ApiFeedback from "../../Components/ApiFeedback";
+import ConfirmBottomSheet from "../../Components/ConfirmBottomSheet";
 import OptionBottomSheet from "../../Components/OptionBottomSheet";
+import TriStateSwitch from "../../Components/TriStateSwitch";
+import ImageCropModal, { type CroppedPhotoResult } from "../../Components/ImageCropModal";
 import DocumentPreviewModal from "../Documents/DocumentPreviewModal";
 import { RegisterBackContext } from "../../constants/GoBackContext";
 import { useAppData } from "../../context/AppDataContext";
 import { useApiErrorState } from "../../hooks/useApiErrorState";
 import {
+  buildChildFolderRows,
+  deleteProjectPhotoFolder,
   fetchProjectFiles,
+  isFolderPathInside,
+  normalizeFolderPath,
+  projectFileId,
   projectFolderName,
+  removeProjectFile,
   uploadProjectPhoto,
   type ProjectFileItem,
+  type ProjectFilesData,
+  type ProjectPhotoFolderRow,
   type ProjectUploadFile,
 } from "../../services/projectService";
+import {
+  getFolderSelectionState,
+  getPhotoMailSelection,
+  isPhotoSelectedForMail,
+  nextValueFromTriState,
+  setFolderPhotosMailSelection,
+  setPhotoMailSelection,
+  type PhotoMailSelectionMap,
+} from "../../utils/projectPhotoSelection";
 import { hasPermission } from "../../utils/permissionFlags";
 import { useScreenInsets } from "../../utils/screenInsets";
 import { pickProjectPhotos } from "../../utils/projectPhotoPicker";
+import { buildFolderPhotoFilename } from "../../utils/projectPhotoNaming";
 import { parseApiError } from "../../utils/apiError";
 import { AppColors } from "../../utils/theme";
 import { FONTS } from "../../utils/FONTS";
@@ -41,24 +62,58 @@ export default function ProjectFolderPhotosScreen() {
   const { setToast } = useContext(RegisterBackContext);
   const params = useLocalSearchParams<{ projectId?: string; folder?: string }>();
   const projectId = Array.isArray(params.projectId) ? params.projectId[0] : params.projectId;
-  const folder = Array.isArray(params.folder) ? params.folder[0] : params.folder || "";
+  const rawFolder = Array.isArray(params.folder) ? params.folder[0] : params.folder || "";
+  const folder = normalizeFolderPath(rawFolder);
+  const folderSegments = folder ? folder.split("/") : [];
+  const headerFolderName = folderSegments.length
+    ? folderSegments[folderSegments.length - 1]
+    : t("Photos");
 
   const canCreate = hasPermission(permissions, "project_photos_mobile", "create");
+  const canDelete =
+    hasPermission(permissions, "project_photos_mobile", "delete") || canCreate;
+  const SHOW_FOLDER_DELETE_ACTION = false;
   const { apiError, clearApiError, captureApiError } = useApiErrorState();
+  const [filesData, setFilesData] = useState<ProjectFilesData>({
+    folders: [],
+    documents: [],
+    photos: [],
+  });
   const [photos, setPhotos] = useState<ProjectFileItem[]>([]);
+  const [folderIncludeInMail, setFolderIncludeInMail] = useState(false);
+  const [selectionMap, setSelectionMap] = useState<PhotoMailSelectionMap>({});
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [pendingDeleteFolder, setPendingDeleteFolder] = useState<ProjectPhotoFolderRow | null>(null);
+  const [deletingFolder, setDeletingFolder] = useState(false);
   const [sourceSheet, setSourceSheet] = useState(false);
   const [preview, setPreview] = useState<ProjectFileItem | null>(null);
+  const [cropTarget, setCropTarget] = useState<
+    | { mode: "new"; uri: string; name: string }
+    | { mode: "replace"; photo: ProjectFileItem; uri: string; name: string }
+    | null
+  >(null);
+  const [savingCrop, setSavingCrop] = useState(false);
 
   const loadPhotos = useCallback(async () => {
     if (!projectId) return;
     try {
       setLoading(true);
       clearApiError();
-      const data = await fetchProjectFiles(projectId);
+      const [data, savedSelection] = await Promise.all([
+        fetchProjectFiles(projectId),
+        getPhotoMailSelection(projectId),
+      ]);
+      const matchedFolder = data.folders.find(
+        (item) => normalizeFolderPath(projectFolderName(item)) === folder
+      );
+      setFilesData(data);
+      setFolderIncludeInMail(Boolean(matchedFolder?.include_in_mail));
+      setSelectionMap(savedSelection);
       setPhotos(
-        data.photos.filter((item) => projectFolderName(item) === folder)
+        data.photos.filter(
+          (item) => normalizeFolderPath(projectFolderName(item)) === folder
+        )
       );
     } catch (error) {
       captureApiError(error);
@@ -89,10 +144,28 @@ export default function ProjectFolderPhotosScreen() {
       return;
     }
 
-    const files: ProjectUploadFile[] = picked.assets.map((asset) => ({
+    if (source === "camera" && picked.assets[0]) {
+      setCropTarget({
+        mode: "new",
+        uri: picked.assets[0].uri,
+        name: buildFolderPhotoFilename({
+          folderPath: folder,
+          existingCount: photos.length,
+          extension: "jpg",
+        }),
+      });
+      return;
+    }
+
+    const files: ProjectUploadFile[] = picked.assets.map((asset, index) => ({
       uri: asset.uri,
       type: asset.type || "image/jpeg",
-      name: asset.name || `photo_${Date.now()}.jpg`,
+      name: buildFolderPhotoFilename({
+        folderPath: folder,
+        existingCount: photos.length,
+        indexOffset: index,
+        extension: asset.file_extension || "jpg",
+      }),
     }));
 
     try {
@@ -111,10 +184,126 @@ export default function ProjectFolderPhotosScreen() {
     }
   };
 
+  const openCropExisting = (photo: ProjectFileItem) => {
+    const url = projectFileUrl(photo);
+    if (!url) return;
+    setPreview(null);
+    setCropTarget({
+      mode: "replace",
+      photo,
+      uri: url,
+      name: projectFileLabel(photo, `photo_${Date.now()}.jpg`),
+    });
+  };
+
+  const handleSaveCropped = async (cropped: CroppedPhotoResult) => {
+    if (!projectId || !folder || !cropTarget) return;
+    try {
+      setSavingCrop(true);
+      await uploadProjectPhoto(projectId, folder, [
+        {
+          uri: cropped.uri,
+          type: cropped.type || "image/jpeg",
+          name: cropped.name,
+        },
+      ]);
+
+      let deleteFailed = false;
+      if (cropTarget.mode === "replace" && cropTarget.photo.id != null) {
+        try {
+          await removeProjectFile(projectId, cropTarget.photo.id, "photo");
+        } catch {
+          deleteFailed = true;
+        }
+      }
+
+      setCropTarget(null);
+      await loadPhotos();
+      setToast({
+        top: 45,
+        text: deleteFailed
+          ? t("Photo updated") + " (original could not be removed)"
+          : t("Photo updated"),
+        type: deleteFailed ? "info" : "success",
+        visible: true,
+      });
+    } catch (error) {
+      setToast({
+        top: 45,
+        text: parseApiError(error, t("Something went wrong")).message,
+        type: "error",
+        visible: true,
+      });
+    } finally {
+      setSavingCrop(false);
+    }
+  };
+
+  const selectedCount = photos.filter((photo) =>
+    isPhotoSelectedForMail(projectFileId(photo), folderIncludeInMail, selectionMap)
+  ).length;
+
+  const togglePhotoSelection = async (photo: ProjectFileItem) => {
+    const id = projectFileId(photo);
+    if (!projectId || id == null || id === "") return;
+    const current = isPhotoSelectedForMail(id, folderIncludeInMail, selectionMap);
+    const next = await setPhotoMailSelection(projectId, id, !current);
+    setSelectionMap(next);
+  };
+
+  const toggleAllSelection = async (selectAll: boolean) => {
+    if (!projectId) return;
+    const ids = photos
+      .map((photo) => projectFileId(photo))
+      .filter((id): id is string | number => id != null && id !== "");
+    if (!ids.length) return;
+    const next = await setFolderPhotosMailSelection(projectId, ids, selectAll);
+    setSelectionMap(next);
+  };
+
+  const childFolders = buildChildFolderRows(filesData, folder, t("Photos"));
+
+  const toggleChildFolderSelection = async (childPath: string, currentState: "all" | "partial" | "none") => {
+    if (!projectId) return;
+    const nextValue = nextValueFromTriState(currentState);
+    const ids = filesData.photos
+      .filter((p) => isFolderPathInside(projectFolderName(p) || t("Photos"), childPath))
+      .map((p) => projectFileId(p))
+      .filter((id): id is string | number => id != null && id !== "");
+    if (!ids.length) return;
+    const next = await setFolderPhotosMailSelection(projectId, ids, nextValue);
+    setSelectionMap(next);
+  };
+
+  const confirmDeleteSubFolder = async () => {
+    if (!projectId || !pendingDeleteFolder || pendingDeleteFolder.id == null || deletingFolder) {
+      return;
+    }
+    try {
+      setDeletingFolder(true);
+      const response = await deleteProjectPhotoFolder(projectId, pendingDeleteFolder.id);
+      setPendingDeleteFolder(null);
+      setToast({
+        visible: true,
+        text: response.message || t("Folder deleted"),
+        type: "success",
+      });
+      await loadPhotos();
+    } catch (error) {
+      setToast({
+        visible: true,
+        text: parseApiError(error, t("Something went wrong")).message,
+        type: "error",
+      });
+    } finally {
+      setDeletingFolder(false);
+    }
+  };
+
   return (
     <View style={[styles.container, { paddingTop: top }]}>
       <ScreenHeader
-        title={folder || t("Photos")}
+        title={headerFolderName}
         onBack={() => router.back()}
         createOnPress={canCreate ? () => setSourceSheet(true) : undefined}
       />
@@ -123,48 +312,191 @@ export default function ProjectFolderPhotosScreen() {
         <ApiFeedback loading={loading} error={apiError} onRetry={loadPhotos} />
       ) : (
         <ScrollView contentContainerStyle={[styles.content, { paddingBottom: scrollPadding }]}>
-          {canCreate ? (
-            <Pressable
-              style={styles.addRow}
-              onPress={() => setSourceSheet(true)}
-              disabled={uploading}
-            >
-              {uploading ? (
-                <ActivityIndicator color={AppColors.primary} />
-              ) : (
-                <Ionicons name="add-circle-outline" size={22} color={AppColors.primary} />
-              )}
-              <Text style={styles.addText}>{t("Upload photos")}</Text>
-            </Pressable>
+          {folderSegments.length > 1 ? (
+            <Text style={styles.breadcrumb}>{folderSegments.join(" / ")}</Text>
           ) : null}
 
-          {photos.length ? (
-            <View style={styles.grid}>
-              {photos.map((photo, index) => {
-                const url = projectFileUrl(photo);
+          {canCreate ? (
+            <View style={styles.actionRow}>
+              <Pressable
+                style={[styles.addRow, styles.actionFlex]}
+                onPress={() => setSourceSheet(true)}
+                disabled={uploading}
+              >
+                {uploading ? (
+                  <ActivityIndicator color={AppColors.primary} />
+                ) : (
+                  <Ionicons name="add-circle-outline" size={20} color={AppColors.primary} />
+                )}
+                <Text style={styles.addText} numberOfLines={1}>
+                  {t("Upload photos")}
+                </Text>
+              </Pressable>
+              <Pressable
+                style={styles.subFolderBtn}
+                onPress={() =>
+                  router.push({
+                    pathname: "/(app)/projects/create-folder",
+                    params: {
+                      projectId: String(projectId ?? ""),
+                      parentFolder: folder,
+                    },
+                  })
+                }
+                disabled={uploading}
+              >
+                <Ionicons name="folder-open-outline" size={18} color={AppColors.primary} />
+                <Text style={styles.subFolderBtnText} numberOfLines={1}>
+                  {t("Create subfolder")}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {childFolders.length ? (
+            <View style={styles.subFolderCard}>
+              {childFolders.map((sub, idx) => {
+                const subPhotos = filesData.photos.filter((p) =>
+                  isFolderPathInside(projectFolderName(p) || t("Photos"), sub.name)
+                );
+                const subState = getFolderSelectionState(
+                  subPhotos,
+                  sub.include_in_mail,
+                  selectionMap
+                );
+                const openSub = () =>
+                  router.push({
+                    pathname: "/(app)/projects/photos",
+                    params: {
+                      projectId: String(projectId ?? ""),
+                      folder: sub.name,
+                    },
+                  });
                 return (
-                  <Pressable
-                    key={`photo-${photo.id ?? index}`}
-                    style={styles.cell}
-                    onPress={() => {
-                      if (url) setPreview(photo);
-                    }}
+                  <View
+                    key={sub.name}
+                    style={[
+                      styles.subFolderRow,
+                      idx === childFolders.length - 1 && styles.subFolderRowLast,
+                    ]}
                   >
-                    {url ? (
-                      <Image source={{ uri: url }} style={styles.image} />
-                    ) : (
-                      <View style={styles.fallback}>
-                        <Ionicons name="image-outline" size={22} color={AppColors.subtitle} />
+                    <Pressable style={styles.subFolderMain} onPress={openSub}>
+                      <View style={styles.subFolderIconWrap}>
+                        <Ionicons name="folder" size={16} color={AppColors.primary} />
                       </View>
-                    )}
-                    <Text style={styles.caption} numberOfLines={1}>
-                      {projectFileLabel(photo, t("Photo"))}
-                    </Text>
-                  </Pressable>
+                      <Text style={styles.subFolderTitle} numberOfLines={1}>
+                        {sub.displayName || sub.name}
+                      </Text>
+                    </Pressable>
+                    <TriStateSwitch
+                      state={subState}
+                      onPress={() => void toggleChildFolderSelection(sub.name, subState)}
+                    />
+                    {SHOW_FOLDER_DELETE_ACTION &&
+                    canDelete &&
+                    sub.id != null &&
+                    sub.id !== "" ? (
+                      <Pressable
+                        style={styles.subFolderDeleteBtn}
+                        onPress={() => setPendingDeleteFolder(sub)}
+                        disabled={deletingFolder}
+                        hitSlop={6}
+                      >
+                        <Ionicons name="trash-outline" size={18} color="#DC2626" />
+                      </Pressable>
+                    ) : null}
+                    <Pressable style={styles.subFolderMeta} onPress={openSub} hitSlop={6}>
+                      {sub.photoCount > 0 ? (
+                        <Text style={styles.subFolderCount}>{sub.photoCount}</Text>
+                      ) : null}
+                      <Ionicons name="chevron-forward" size={18} color={AppColors.subtitle} />
+                    </Pressable>
+                  </View>
                 );
               })}
             </View>
-          ) : (
+          ) : null}
+
+          {photos.length ? (
+            <>
+              <View style={styles.selectionBar}>
+                <Text style={styles.selectionCount}>
+                  {selectedCount}/{photos.length} {t("selected")}
+                </Text>
+                <Pressable
+                  style={styles.selectionToggleBtn}
+                  onPress={() => void toggleAllSelection(selectedCount < photos.length)}
+                >
+                  <Text style={styles.selectionToggleText}>
+                    {selectedCount < photos.length ? t("Select all") : t("Clear")}
+                  </Text>
+                </Pressable>
+              </View>
+              <View style={styles.grid}>
+                {photos.map((photo, index) => {
+                  const url = projectFileUrl(photo);
+                  const photoId = projectFileId(photo);
+                  const isSelected = isPhotoSelectedForMail(
+                    photoId,
+                    folderIncludeInMail,
+                    selectionMap
+                  );
+                  return (
+                    <Pressable
+                      key={`photo-${photo.id ?? index}`}
+                      style={styles.cell}
+                      onPress={() => {
+                        if (url) setPreview(photo);
+                      }}
+                    >
+                      {url ? (
+                        <View
+                          style={[
+                            styles.thumbWrap,
+                            isSelected && styles.thumbWrapSelected,
+                          ]}
+                        >
+                          <Image source={{ uri: url }} style={styles.image} />
+                          {photoId != null && photoId !== "" ? (
+                            <Pressable
+                              style={[
+                                styles.thumbSelectBtn,
+                                isSelected && styles.thumbSelectBtnActive,
+                              ]}
+                              hitSlop={6}
+                              onPress={() => void togglePhotoSelection(photo)}
+                            >
+                              <Ionicons
+                                name={isSelected ? "checkmark" : "add"}
+                                size={14}
+                                color={AppColors.white}
+                              />
+                            </Pressable>
+                          ) : null}
+                          {canCreate ? (
+                            <Pressable
+                              style={styles.thumbCropBtn}
+                              hitSlop={6}
+                              onPress={() => openCropExisting(photo)}
+                            >
+                              <Ionicons name="crop-outline" size={14} color={AppColors.white} />
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      ) : (
+                        <View style={styles.fallback}>
+                          <Ionicons name="image-outline" size={22} color={AppColors.subtitle} />
+                        </View>
+                      )}
+                      <Text style={styles.caption} numberOfLines={1}>
+                        {projectFileLabel(photo, t("Photo"))}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </>
+          ) : childFolders.length ? null : (
             <Text style={styles.empty}>{t("No photos")}</Text>
           )}
         </ScrollView>
@@ -191,7 +523,34 @@ export default function ProjectFolderPhotosScreen() {
         title={preview ? projectFileLabel(preview, t("Photo")) : t("Photo")}
         imageUri={preview ? projectFileUrl(preview) : null}
         downloadUrl={preview ? projectFileUrl(preview) : null}
+        onCrop={preview && canCreate ? () => openCropExisting(preview) : undefined}
         onClose={() => setPreview(null)}
+      />
+
+      <ImageCropModal
+        visible={Boolean(cropTarget)}
+        imageUri={cropTarget?.uri}
+        fileName={cropTarget?.name}
+        saving={savingCrop}
+        onCancel={() => {
+          if (!savingCrop) setCropTarget(null);
+        }}
+        onSave={handleSaveCropped}
+      />
+      <ConfirmBottomSheet
+        visible={Boolean(pendingDeleteFolder)}
+        title={t("Delete folder")}
+        message={t("Are you sure you want to delete this folder and all its subfolders and photos?")}
+        confirmText={t("Yes, Delete")}
+        cancelText={t("Cancel")}
+        loading={deletingFolder}
+        onClose={() => {
+          if (deletingFolder) return;
+          setPendingDeleteFolder(null);
+        }}
+        onConfirm={() => {
+          void confirmDeleteSubFolder();
+        }}
       />
     </View>
   );
@@ -213,8 +572,90 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#E0E5EA",
     borderRadius: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+  },
+  actionRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  actionFlex: {
+    flex: 1,
+  },
+  subFolderBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderWidth: 1,
+    borderColor: "#E0E5EA",
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    backgroundColor: "#F8FAFC",
+  },
+  subFolderBtnText: {
+    fontFamily: FONTS.LexendSemiBold,
+    fontSize: 13.5,
+    color: AppColors.primary,
+  },
+  breadcrumb: {
+    fontFamily: FONTS.LexendMedium,
+    fontSize: 12.5,
+    color: AppColors.subtitle,
+  },
+  subFolderCard: {
+    borderWidth: 1,
+    borderColor: "#E0E5EA",
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    backgroundColor: AppColors.white,
+  },
+  subFolderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: "#EEF1F5",
+  },
+  subFolderRowLast: {
+    borderBottomWidth: 0,
+  },
+  subFolderMain: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  subFolderIconWrap: {
+    width: 32,
+    height: 32,
+    borderRadius: 4,
+    backgroundColor: "#EAF1FF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  subFolderTitle: {
+    flex: 1,
+    fontFamily: FONTS.LexendSemiBold,
+    fontSize: 14,
+    color: AppColors.black,
+  },
+  subFolderMeta: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  subFolderDeleteBtn: {
+    padding: 4,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  subFolderCount: {
+    fontFamily: FONTS.LexendMedium,
+    fontSize: 13,
+    color: AppColors.primary,
   },
   addText: {
     fontFamily: FONTS.LexendSemiBold,
@@ -229,6 +670,65 @@ const styles = StyleSheet.create({
   cell: {
     width: "30%",
     gap: 6,
+  },
+  thumbWrap: {
+    position: "relative",
+    borderRadius: 8,
+    borderWidth: 2,
+    borderColor: "transparent",
+    overflow: "hidden",
+  },
+  thumbWrapSelected: {
+    borderColor: AppColors.primary,
+  },
+  thumbSelectBtn: {
+    position: "absolute",
+    top: 6,
+    left: 6,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: "rgba(15, 23, 42, 0.55)",
+    borderWidth: 1.5,
+    borderColor: AppColors.white,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  thumbSelectBtnActive: {
+    backgroundColor: AppColors.primary,
+    borderColor: AppColors.primary,
+  },
+  selectionBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  selectionCount: {
+    fontFamily: FONTS.LexendMedium,
+    fontSize: 13,
+    color: AppColors.subtitle,
+  },
+  selectionToggleBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 6,
+    backgroundColor: "#EEF4FF",
+  },
+  selectionToggleText: {
+    fontFamily: FONTS.LexendSemiBold,
+    fontSize: 12.5,
+    color: AppColors.primary,
+  },
+  thumbCropBtn: {
+    position: "absolute",
+    top: 6,
+    right: 6,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: "rgba(15, 23, 42, 0.72)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   image: {
     width: "100%",

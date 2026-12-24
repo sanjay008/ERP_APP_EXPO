@@ -1,5 +1,6 @@
 import axios from "axios";
 import { getData } from "./storeData";
+import { handleTokenExpiredLogout, isTokenExpiredMessage } from "./authSession";
 import { checkNetworkConnection } from "./networkStatus";
 import { createOfflineError, isEmptyListResponse, parseApiError, toAppApiError } from "./apiError";
 import { dedupeAsync } from "./requestDedupe";
@@ -123,6 +124,20 @@ async function performApiRequest<T = unknown>(
       },
     });
 
+    const responseBody = response.data;
+    if (
+      responseBody &&
+      typeof responseBody === "object" &&
+      isTokenExpiredMessage((responseBody as { message?: unknown }).message)
+    ) {
+      console.log("[AUTH] ApiService:token_expired_response", {
+        url: endpoint,
+        message: (responseBody as { message?: unknown }).message,
+      });
+      handleTokenExpiredLogout().catch(() => undefined);
+      throw toAppApiError(responseBody);
+    }
+
     if (response.status >= 400) {
       if (isEmptyListResponse(response.data)) {
         return response.data;
@@ -142,6 +157,9 @@ async function performApiRequest<T = unknown>(
   } catch (error) {
     const parsed = parseApiError(error);
     console.log(`❌ API => ${endpoint} | ERROR =>`, parsed.message);
+    if (isTokenExpiredMessage(parsed.message)) {
+      handleTokenExpiredLogout().catch(() => undefined);
+    }
     throw toAppApiError(error);
   }
 }

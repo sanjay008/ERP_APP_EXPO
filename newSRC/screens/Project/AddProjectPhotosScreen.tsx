@@ -16,6 +16,7 @@ import ScreenHeader from "../../Components/ScreenHeader";
 import ApiFeedback from "../../Components/ApiFeedback";
 import FormSelectField from "../../Components/FormSelectField";
 import SelectionBottomSheet from "../../Components/SelectionBottomSheet";
+import ImageCropModal, { type CroppedPhotoResult } from "../../Components/ImageCropModal";
 import { RegisterBackContext } from "../../constants/GoBackContext";
 import { useAppData } from "../../context/AppDataContext";
 import { useApiErrorState } from "../../hooks/useApiErrorState";
@@ -33,6 +34,7 @@ import {
 import { hasPermission } from "../../utils/permissionFlags";
 import { useScreenInsets } from "../../utils/screenInsets";
 import { pickProjectPhotos } from "../../utils/projectPhotoPicker";
+import { buildFolderPhotoFilename } from "../../utils/projectPhotoNaming";
 import { parseApiError } from "../../utils/apiError";
 import { AppColors } from "../../utils/theme";
 import { FONTS } from "../../utils/FONTS";
@@ -66,6 +68,11 @@ export default function AddProjectPhotosScreen() {
   const [uploading, setUploading] = useState(false);
   const [sheet, setSheet] = useState<SheetKind>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [cropDraft, setCropDraft] = useState<{
+    uri: string;
+    name: string;
+    pendingIndex?: number;
+  } | null>(null);
 
   const selectedProject = projects.find((item) => String(item.id) === projectId);
 
@@ -181,14 +188,32 @@ export default function AddProjectPhotosScreen() {
       }
       return;
     }
+    if (source === "camera" && picked.assets[0]) {
+      setCropDraft({
+        uri: picked.assets[0].uri,
+        name: buildFolderPhotoFilename({
+          folderPath: folder,
+          existingCount: folderPhotos.length + pending.length,
+          extension: "jpg",
+        }),
+      });
+      setErrors((prev) => ({ ...prev, photos: "", form: "" }));
+      return;
+    }
     setPending((current) => {
       const known = new Set(current.map((item) => item.uri));
+      const baseCount = folderPhotos.length + current.length;
       const next = picked.assets
         .filter((asset) => !known.has(asset.uri))
-        .map((asset) => ({
+        .map((asset, index) => ({
           uri: asset.uri,
           type: asset.type || "image/jpeg",
-          name: asset.name || `photo_${Date.now()}.jpg`,
+          name: buildFolderPhotoFilename({
+            folderPath: folder,
+            existingCount: baseCount,
+            indexOffset: index,
+            extension: asset.file_extension || "jpg",
+          }),
         }));
       return [...current, ...next];
     });
@@ -408,7 +433,10 @@ export default function AddProjectPhotosScreen() {
         title={t("Select folder")}
         searchPlaceholder={t("Search")}
         confirmText={t("Done")}
-        options={folders.map((name) => ({ id: name, label: name }))}
+        options={folders.map((name) => ({
+          id: name,
+          label: name.split("/").join(" / "),
+        }))}
         selectedIds={folder ? [folder] : []}
         onClose={() => setSheet(null)}
         onConfirm={(selected) => {
@@ -416,6 +444,29 @@ export default function AddProjectPhotosScreen() {
           setSheet(null);
           setErrors((prev) => ({ ...prev, folder: "" }));
           if (projectId && name) void loadFolders(projectId, name);
+        }}
+      />
+
+      <ImageCropModal
+        visible={Boolean(cropDraft)}
+        imageUri={cropDraft?.uri}
+        fileName={cropDraft?.name}
+        onCancel={() => setCropDraft(null)}
+        onSave={(cropped: CroppedPhotoResult) => {
+          const file: ProjectUploadFile = {
+            uri: cropped.uri,
+            type: cropped.type || "image/jpeg",
+            name: cropped.name,
+          };
+          setPending((current) => {
+            if (cropDraft?.pendingIndex != null) {
+              return current.map((item, idx) =>
+                idx === cropDraft.pendingIndex ? file : item
+              );
+            }
+            return [...current, file];
+          });
+          setCropDraft(null);
         }}
       />
     </View>

@@ -48,8 +48,8 @@ export async function pickProjectPhotos(source: "camera" | "gallery"): Promise<P
     if (source === "camera") {
       const result = await ImagePicker.launchCameraAsync({
         mediaTypes: ["images"],
-        allowsEditing: true,
-        quality: 0.7,
+        allowsEditing: false,
+        quality: 0.85,
       });
 
       if (result.canceled || !result.assets?.[0]?.uri) {

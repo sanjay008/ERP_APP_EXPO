@@ -4,7 +4,6 @@ import {
   Linking,
   Pressable,
   StyleSheet,
-  Switch,
   Text,
   View,
 } from "react-native";
@@ -12,17 +11,32 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { Ionicons } from "@expo/vector-icons";
 import FallBackImage from "../../Components/FallBackImage";
+import ConfirmBottomSheet from "../../Components/ConfirmBottomSheet";
 import HtmlContent from "../../Components/HtmlContent";
+import TriStateSwitch from "../../Components/TriStateSwitch";
 import { RegisterBackContext } from "../../constants/GoBackContext";
 import { useAppData } from "../../context/AppDataContext";
 import {
   buildPhotoFolderRows,
+  deleteProjectPhotoFolder,
   fetchProjectFiles,
+  isFolderPathInside,
+  projectFileId,
+  projectFolderName,
   togglePhotoFolderMail,
   uploadProjectDocument,
   type ProjectFileItem,
   type ProjectFilesData,
+  type ProjectPhotoFolderRow,
 } from "../../services/projectService";
+import {
+  getFolderSelectionState,
+  getParentSelectionState,
+  getPhotoMailSelection,
+  nextValueFromTriState,
+  setFolderPhotosMailSelection,
+  type PhotoMailSelectionMap,
+} from "../../utils/projectPhotoSelection";
 import { getDropboxDirectLink } from "../../services/eventService";
 import { isEmptyParsedError, parseApiError } from "../../utils/apiError";
 import { hasPermission } from "../../utils/permissionFlags";
@@ -36,6 +50,7 @@ import { Colors } from "../../utils/colors";
 
 type Props = {
   projectId?: string | number;
+  mode?: "all" | "documents" | "photos";
 };
 
 type BusyKey = "document" | "folder" | `mail:${string}` | `photo:${string}` | null;
@@ -137,7 +152,7 @@ function AddButton({
   );
 }
 
-export default function ProjectFilesSections({ projectId }: Props) {
+export default function ProjectFilesSections({ projectId, mode = "all" }: Props) {
   const { t } = useTranslation();
   const router = useRouter();
   const { permissions } = useAppData();
@@ -148,6 +163,9 @@ export default function ProjectFilesSections({ projectId }: Props) {
   const canCreateDocuments = hasPermission(permissions, "project_documents_mobile", "create");
   const canReadPhotos = hasPermission(permissions, "project_photos_mobile", "read");
   const canCreatePhotos = hasPermission(permissions, "project_photos_mobile", "create");
+  const canDeletePhotos =
+    hasPermission(permissions, "project_photos_mobile", "delete") || canCreatePhotos;
+  const SHOW_FOLDER_DELETE_ACTION = false;
   const canToggleMail =
     hasPermission(permissions, "project_send_mail_mobile", "create") ||
     hasPermission(permissions, "project_mobile", "update");
@@ -159,6 +177,9 @@ export default function ProjectFilesSections({ projectId }: Props) {
   });
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<BusyKey>(null);
+  const [selectionMap, setSelectionMap] = useState<PhotoMailSelectionMap>({});
+  const [pendingDeleteFolder, setPendingDeleteFolder] = useState<ProjectPhotoFolderRow | null>(null);
+  const [deletingFolder, setDeletingFolder] = useState(false);
 
   const busy = Boolean(busyKey);
   const folderRows = useMemo(
@@ -166,11 +187,47 @@ export default function ProjectFilesSections({ projectId }: Props) {
     [files, t]
   );
 
+  const photosByFolder = useMemo(() => {
+    const map = new Map<string, ProjectFileItem[]>();
+    folderRows.forEach((row) => {
+      map.set(
+        row.name,
+        files.photos.filter((photo) =>
+          isFolderPathInside(projectFolderName(photo) || t("Photos"), row.name)
+        )
+      );
+    });
+    return map;
+  }, [files.photos, folderRows, t]);
+
+  const folderStates = useMemo(() => {
+    const states: Record<string, "all" | "partial" | "none"> = {};
+    folderRows.forEach((folder) => {
+      const list = photosByFolder.get(folder.name) ?? [];
+      states[folder.name] = getFolderSelectionState(
+        list,
+        folder.include_in_mail,
+        selectionMap
+      );
+    });
+    return states;
+  }, [folderRows, photosByFolder, selectionMap]);
+
+  const parentState = useMemo(
+    () => getParentSelectionState(folderRows.map((f) => folderStates[f.name] ?? "none")),
+    [folderRows, folderStates]
+  );
+
   const loadFiles = useCallback(async (silent = false) => {
     if (projectId == null || projectId === "") return;
     try {
       if (!silent) setLoading(true);
-      setFiles(await fetchProjectFiles(projectId));
+      const [fetched, savedSelection] = await Promise.all([
+        fetchProjectFiles(projectId),
+        getPhotoMailSelection(projectId),
+      ]);
+      setFiles(fetched);
+      setSelectionMap(savedSelection);
       loadedOnce.current = true;
     } catch (error) {
       const parsed = parseApiError(error, t("Something went wrong"));
@@ -227,19 +284,42 @@ export default function ProjectFilesSections({ projectId }: Props) {
     }
   };
 
-  const onToggleFolderMail = async (folderId: string | number, nextValue: boolean) => {
-    const key = `mail:${String(folderId)}` as const;
+  const onToggleFolderMail = async (
+    folderId: string | number | undefined,
+    folderName: string,
+    nextValue: boolean
+  ) => {
+    if (projectId == null || projectId === "") return;
+    const key = `mail:${String(folderId ?? folderName)}` as const;
     if (busyKey === key) return;
 
+    const folderPhotos = photosByFolder.get(folderName) ?? [];
+    const folderPhotoIds = folderPhotos
+      .map((p) => projectFileId(p))
+      .filter((id): id is string | number => id != null && id !== "");
+
     const previous = files.folders.map((item) => ({ ...item }));
+    const previousSelection = { ...selectionMap };
+
+    // Immediately update all images in this folder to match nextValue (all -> green, none -> red)
+    const nextSelection = await setFolderPhotosMailSelection(
+      projectId,
+      folderPhotoIds,
+      nextValue
+    );
+    setSelectionMap(nextSelection);
+
     setFiles((prev) => ({
       ...prev,
       folders: prev.folders.map((item) =>
-        String(item.id) === String(folderId)
+        (folderId != null && String(item.id) === String(folderId)) ||
+        projectFolderName(item) === folderName
           ? { ...item, include_in_mail: nextValue }
           : item
       ),
     }));
+
+    if (!canToggleMail || folderId == null || folderId === "") return;
 
     try {
       setBusyKey(key);
@@ -254,15 +334,83 @@ export default function ProjectFilesSections({ projectId }: Props) {
       }));
     } catch (error) {
       setFiles((prev) => ({ ...prev, folders: previous }));
+      setSelectionMap(previousSelection);
+      if (folderPhotoIds.length) {
+        await setFolderPhotosMailSelection(projectId, folderPhotoIds, !nextValue);
+      }
       showError(error);
     } finally {
       setBusyKey(null);
     }
   };
 
+  const onToggleAllFoldersMail = async (nextValue: boolean) => {
+    if (projectId == null || projectId === "" || busy) return;
+    const key = "mail:all" as const;
+    if (!folderRows.length) return;
+
+    const allPhotoIds = files.photos
+      .map((p) => projectFileId(p))
+      .filter((id): id is string | number => id != null && id !== "");
+
+    const previous = files.folders.map((item) => ({ ...item }));
+    const previousSelection = { ...selectionMap };
+
+    const nextSelection = await setFolderPhotosMailSelection(
+      projectId,
+      allPhotoIds,
+      nextValue
+    );
+    setSelectionMap(nextSelection);
+    setFiles((prev) => ({
+      ...prev,
+      folders: prev.folders.map((item) => ({ ...item, include_in_mail: nextValue })),
+    }));
+
+    const toggleable = folderRows.filter((f) => f.id != null && f.id !== "");
+    if (!canToggleMail || !toggleable.length) return;
+
+    try {
+      setBusyKey(key);
+      await Promise.all(
+        toggleable.map((folder) => togglePhotoFolderMail(folder.id!, nextValue))
+      );
+    } catch (error) {
+      setFiles((prev) => ({ ...prev, folders: previous }));
+      setSelectionMap(previousSelection);
+      showError(error);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const confirmDeleteFolder = async () => {
+    if (!projectId || !pendingDeleteFolder || pendingDeleteFolder.id == null || deletingFolder) {
+      return;
+    }
+    try {
+      setDeletingFolder(true);
+      const response = await deleteProjectPhotoFolder(projectId, pendingDeleteFolder.id);
+      setPendingDeleteFolder(null);
+      setToast({
+        visible: true,
+        text: response.message || t("Folder deleted"),
+        type: "success",
+      });
+      await loadFiles();
+    } catch (error) {
+      showError(error);
+    } finally {
+      setDeletingFolder(false);
+    }
+  };
+
+  const showDocuments = (mode === "all" || mode === "documents") && canReadDocuments;
+  const showPhotos = (mode === "all" || mode === "photos") && canReadPhotos;
+
   return (
     <>
-      {canReadDocuments ? (
+      {showDocuments ? (
         <>
       <View style={styles.sectionTitleRow}>
         <Text style={styles.sectionTitle}>{t("Documents")}</Text>
@@ -323,10 +471,17 @@ export default function ProjectFilesSections({ projectId }: Props) {
         </>
       ) : null}
 
-      {canReadPhotos ? (
+      {showPhotos ? (
         <>
       <View style={styles.sectionTitleRow}>
         <Text style={styles.sectionTitle}>{t("Photos")}</Text>
+        {folderRows.length > 0 ? (
+          <TriStateSwitch
+            state={parentState}
+            disabled={busy}
+            onPress={() => void onToggleAllFoldersMail(nextValueFromTriState(parentState))}
+          />
+        ) : null}
         {canCreatePhotos ? (
           <AddButton
             onPress={() => {
@@ -353,8 +508,7 @@ export default function ProjectFilesSections({ projectId }: Props) {
                   folder: folder.name,
                 },
               });
-            const mailBusy = busyKey === `mail:${String(folder.id ?? "")}`;
-            const canToggle = canToggleMail && folder.id != null && folder.id !== "";
+            const mailBusy = busyKey === `mail:${String(folder.id ?? folder.name)}`;
             return (
               <View
                 key={`${folder.id ?? "name"}-${folder.name}`}
@@ -365,22 +519,35 @@ export default function ProjectFilesSections({ projectId }: Props) {
                     <Ionicons name="folder" size={16} color={AppColors.primary} />
                   </View>
                   <Text style={styles.folderTitle} numberOfLines={1}>
-                    {folder.name}
+                    {folder.displayName || folder.name}
                   </Text>
                 </Pressable>
-                {canToggle ? (
-                  <Switch
-                    value={folder.include_in_mail}
-                    disabled={mailBusy}
-                    onValueChange={(value) => {
-                      if (folder.id == null) return;
-                      void onToggleFolderMail(folder.id, value);
-                    }}
-                    trackColor={{ false: AppColors.dicline, true: "#22C55E" }}
-                    thumbColor={AppColors.white}
-                    ios_backgroundColor={AppColors.dicline}
-                    style={styles.folderSwitch}
-                  />
+                <TriStateSwitch
+                  state={folderStates[folder.name] ?? (folder.include_in_mail ? "all" : "none")}
+                  disabled={mailBusy || busyKey === "mail:all"}
+                  onPress={() => {
+                    const currentState =
+                      folderStates[folder.name] ??
+                      (folder.include_in_mail ? "all" : "none");
+                    void onToggleFolderMail(
+                      folder.id,
+                      folder.name,
+                      nextValueFromTriState(currentState)
+                    );
+                  }}
+                />
+                {SHOW_FOLDER_DELETE_ACTION &&
+                canDeletePhotos &&
+                folder.id != null &&
+                folder.id !== "" ? (
+                  <Pressable
+                    style={styles.folderDeleteBtn}
+                    onPress={() => setPendingDeleteFolder(folder)}
+                    disabled={busy || deletingFolder}
+                    hitSlop={6}
+                  >
+                    <Ionicons name="trash-outline" size={18} color="#DC2626" />
+                  </Pressable>
                 ) : null}
                 <Pressable style={styles.folderMeta} onPress={openFolder} hitSlop={6}>
                   {folder.photoCount > 0 ? (
@@ -397,6 +564,21 @@ export default function ProjectFilesSections({ projectId }: Props) {
       </View>
         </>
       ) : null}
+      <ConfirmBottomSheet
+        visible={Boolean(pendingDeleteFolder)}
+        title={t("Delete folder")}
+        message={t("Are you sure you want to delete this folder and all its subfolders and photos?")}
+        confirmText={t("Yes, Delete")}
+        cancelText={t("Cancel")}
+        loading={deletingFolder}
+        onClose={() => {
+          if (deletingFolder) return;
+          setPendingDeleteFolder(null);
+        }}
+        onConfirm={() => {
+          void confirmDeleteFolder();
+        }}
+      />
     </>
   );
 }
@@ -713,6 +895,11 @@ const styles = StyleSheet.create({
     height: 32,
     borderRadius: 4,
     backgroundColor: "#EAF1FF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  folderDeleteBtn: {
+    padding: 4,
     alignItems: "center",
     justifyContent: "center",
   },

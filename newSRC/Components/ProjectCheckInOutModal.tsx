@@ -9,7 +9,7 @@ import {
   View,
 } from "react-native";
 import { useTranslation } from "react-i18next";
-import FormModal from "./FormModal";
+import CenteredPopupModal, { PopupTextInput } from "./CenteredPopupModal";
 import FormSelectField from "./FormSelectField";
 import SelectionBottomSheet, { type SheetOption } from "./SelectionBottomSheet";
 import { RegisterBackContext } from "../constants/GoBackContext";
@@ -212,13 +212,27 @@ export default function ProjectCheckInOutModal({
 
   return (
     <>
-      <FormModal visible={visible} onClose={closeModal} scrollable>
-        <View style={styles.headerRow}>
-          <Text style={styles.title}>{t("Check In / Out")}</Text>
-          <Pressable onPress={closeModal} hitSlop={8}>
-            <Image source={Images.CloseIcon} style={styles.closeIcon} />
+      <CenteredPopupModal
+        visible={visible}
+        title={t("Check In / Out")}
+        onClose={closeModal}
+        closeDisabled={submitting}
+        footer={
+          <Pressable
+            style={[styles.primaryButton, submitting && styles.buttonDisabled]}
+            disabled={submitting || loading}
+            onPress={mode === "check-in" ? handleCheckIn : handleCheckOut}
+          >
+            {submitting ? (
+              <ActivityIndicator color={AppColors.white} />
+            ) : (
+              <Text style={styles.primaryButtonText}>
+                {mode === "check-in" ? t("Check In") : t("Check Out")}
+              </Text>
+            )}
           </Pressable>
-        </View>
+        }
+      >
 
         {loading ? (
           <ActivityIndicator color={AppColors.primary} style={{ marginVertical: 24 }} />
@@ -240,7 +254,7 @@ export default function ProjectCheckInOutModal({
             />
 
             <Text style={styles.sectionTitle}>{t("Current address")}</Text>
-            <TextInput
+            <PopupTextInput
               value={address}
               onChangeText={(value) => {
                 setAddress(value);
@@ -297,7 +311,7 @@ export default function ProjectCheckInOutModal({
             </View>
 
             <Text style={styles.sectionTitle}>{t("Omschrijving")}</Text>
-            <TextInput
+            <PopupTextInput
               value={description}
               onChangeText={setDescription}
               multiline
@@ -308,21 +322,7 @@ export default function ProjectCheckInOutModal({
             {formError ? <Text style={styles.fieldError}>{formError}</Text> : null}
           </>
         )}
-
-        <Pressable
-          style={[styles.primaryButton, submitting && styles.buttonDisabled]}
-          disabled={submitting || loading}
-          onPress={mode === "check-in" ? handleCheckIn : handleCheckOut}
-        >
-          {submitting ? (
-            <ActivityIndicator color={AppColors.white} />
-          ) : (
-            <Text style={styles.primaryButtonText}>
-              {mode === "check-in" ? t("Check In") : t("Check Out")}
-            </Text>
-          )}
-        </Pressable>
-      </FormModal>
+      </CenteredPopupModal>
 
       {visible ? (
         <SelectionBottomSheet
@@ -423,9 +423,8 @@ const styles = StyleSheet.create({
     marginVertical: 12,
   },
   primaryButton: {
-    marginTop: 16,
     backgroundColor: AppColors.primary,
-    borderRadius: 8,
+    borderRadius: 10,
     minHeight: 48,
     alignItems: "center",
     justifyContent: "center",

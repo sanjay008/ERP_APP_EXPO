@@ -5,20 +5,18 @@ import {
   Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View,
 } from "react-native";
-import Animated from "react-native-reanimated";
 import DateTimePicker, {
   type DateTimePickerEvent,
 } from "@react-native-community/datetimepicker";
 import { useTranslation } from "react-i18next";
 import { useAppData } from "../context/AppDataContext";
 import AppDatePickerSheet from "./AppDatePickerSheet";
+import CenteredPopupModal, { PopupTextInput } from "./CenteredPopupModal";
 import FormSelectField from "./FormSelectField";
 import SelectionBottomSheet, { type SheetOption } from "./SelectionBottomSheet";
 import {
@@ -38,7 +36,6 @@ import {
 } from "../services/timelineCicoService";
 import { getApiErrorMessage } from "../utils/apiError";
 import { useScreenInsets } from "../utils/screenInsets";
-import { useKeyboardLiftStyle } from "../utils/keyboardShift";
 import { ignoreHardwareBack } from "../utils/modalBack";
 import { AppColors } from "../utils/theme";
 import { FONTS } from "../utils/FONTS";
@@ -99,7 +96,6 @@ export default function TimelineTravelCheckInOutModal({
   const { t } = useTranslation();
   const { permissions } = useAppData();
   const { modalPadding } = useScreenInsets();
-  const liftStyle = useKeyboardLiftStyle(visible);
   const isSimpleHome = String(permissions?.simpel_check_in_out?.read) === "1";
   const isSimpleProject = String(permissions?.project_check_in_out?.read) === "1";
   const isSimple = isSimpleHome || isSimpleProject;
@@ -398,69 +394,196 @@ export default function TimelineTravelCheckInOutModal({
 
   const showBack = step !== "loading" && step !== "summary";
 
+  if (success) {
+    return (
+      <Modal
+        visible={visible}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        navigationBarTranslucent
+        onRequestClose={ignoreHardwareBack}
+      >
+        <View style={[styles.backdrop, styles.backdropCenter]}>
+          <View style={styles.successCard}>
+            <Text style={styles.successTitle}>{success.title}</Text>
+            <Text style={styles.successText}>{success.text}</Text>
+            <Pressable
+              style={styles.successOk}
+              onPress={() => {
+                setSuccess(null);
+                onClose();
+              }}
+            >
+              <Text style={styles.successOkText}>{t("Ok")}</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+    );
+  }
+
+  const footerAction =
+    formError && (step === "loading" || !session) ? (
+      <Pressable style={styles.footerButton} onPress={bootstrap}>
+        <Text style={styles.nextButtonText}>{t("Try again")}</Text>
+      </Pressable>
+    ) : step === "summary" && session ? (
+      <Pressable
+        style={[styles.footerButton, submitting && styles.disabled]}
+        onPress={goNextFromSummary}
+        disabled={submitting}
+      >
+        <Text style={styles.nextButtonText}>
+          {submitting
+            ? t("Loading...")
+            : isSimple
+              ? isCheckOut
+                ? t("Check Out")
+                : t("Check In")
+              : t("Next")}
+        </Text>
+      </Pressable>
+    ) : step === "travel" && session ? (
+      <Pressable
+        style={[styles.footerButton, submitting && styles.disabled]}
+        onPress={() => {
+          if (isCheckOut) setStep("checkoutExtra");
+          else submit();
+        }}
+        disabled={submitting}
+      >
+        <Text style={styles.nextButtonText}>
+          {submitting ? t("Loading...") : isCheckOut ? t("Next") : t("Check In")}
+        </Text>
+      </Pressable>
+    ) : step === "checkoutExtra" && session ? (
+      <Pressable
+        style={[styles.footerButton, submitting && styles.disabled]}
+        onPress={submitCheckoutExtra}
+        disabled={submitting}
+      >
+        <Text style={styles.nextButtonText}>
+          {submitting ? t("Loading...") : t("Check Out")}
+        </Text>
+      </Pressable>
+    ) : undefined;
+
   return (
-    <Modal
+    <CenteredPopupModal
       visible={visible}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      navigationBarTranslucent
-      onRequestClose={ignoreHardwareBack}
-    >
-        <View style={[styles.backdrop, success ? styles.backdropCenter : null]}>
-          {success ? (
-            <View style={styles.successCard}>
-              <Text style={styles.successTitle}>{success.title}</Text>
-              <Text style={styles.successText}>{success.text}</Text>
-              <Pressable
-                style={styles.successOk}
-                onPress={() => {
-                  setSuccess(null);
-                  onClose();
-                }}
-              >
-                <Text style={styles.successOkText}>{t("Ok")}</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <View style={styles.backdropFill}>
-              <Animated.View style={[styles.card, { marginBottom: modalPadding }, liftStyle]}>
-                <View style={styles.topRow}>
-                  {showBack ? (
-                    <Pressable style={styles.iconBtn} onPress={goBack}>
-                      <Image source={Images.BackIcon} style={styles.navIcon} />
+      title={isCheckOut ? t("Check Out") : t("Check In")}
+      onClose={onClose}
+      onBack={showBack ? goBack : undefined}
+      closeDisabled={submitting}
+      headerExtra={
+        formError ? <Text style={styles.fieldError}>{formError}</Text> : undefined
+      }
+      footer={footerAction}
+      bodyContentStyle={styles.content}
+      overlays={
+        <>
+          <AppDatePickerSheet
+            visible={datePickerOpen}
+            value={parseYmd(date)}
+            onConfirm={(next) => {
+              setDate(formatCicoDate(next));
+              setDatePickerOpen(false);
+            }}
+            onClose={() => setDatePickerOpen(false)}
+          />
+
+          <SelectionBottomSheet
+            visible={breakSheetVisible}
+            title={t("BREAK TIME")}
+            searchPlaceholder={t("Search")}
+            confirmText={t("Select")}
+            options={breakOptions}
+            selectedIds={breakTime ? [breakTime] : []}
+            onClose={() => setBreakSheetVisible(false)}
+            onConfirm={(selected) => {
+              const next = String(selected[0]?.id || "");
+              if (next) setBreakTime(next);
+              setBreakSheetVisible(false);
+            }}
+          />
+
+          {timePickerOpen && Platform.OS === "android" ? (
+            <DateTimePicker
+              value={parseHm(time)}
+              mode="time"
+              is24Hour
+              display="default"
+              onChange={(event: DateTimePickerEvent, next?: Date) => {
+                setTimePickerOpen(false);
+                if (event.type === "dismissed" || !next) return;
+                setTime(formatCicoTime(next));
+              }}
+            />
+          ) : null}
+
+          {timePickerOpen && Platform.OS !== "android" ? (
+            <Modal
+              visible
+              transparent
+              animationType="fade"
+              statusBarTranslucent
+              navigationBarTranslucent
+              onRequestClose={() => setTimePickerOpen(false)}
+            >
+              <View style={styles.timeOverlay}>
+                <Pressable style={styles.timeBackdrop} onPress={() => setTimePickerOpen(false)} />
+                <View style={[styles.timeSheet, { paddingBottom: modalPadding }]}>
+                  <View style={styles.timeSheetHeader}>
+                    <Pressable onPress={() => setTimePickerOpen(false)}>
+                      <Text style={styles.cancelText}>{t("Cancel")}</Text>
                     </Pressable>
-                  ) : (
-                    <View style={styles.iconBtnSpacer} />
-                  )}
-                  <Pressable style={styles.iconBtn} onPress={onClose}>
-                    <Image source={Images.CloseIcon} style={styles.navIcon} />
-                  </Pressable>
+                    <Text style={styles.screenTitle}>{t("Time")}</Text>
+                    <Pressable onPress={() => setTimePickerOpen(false)}>
+                      <Text style={styles.doneText}>{t("Done")}</Text>
+                    </Pressable>
+                  </View>
+                  <DateTimePicker
+                    value={parseHm(time)}
+                    mode="time"
+                    display="spinner"
+                    is24Hour
+                    onChange={(_event: DateTimePickerEvent, next?: Date) => {
+                      if (next) setTime(formatCicoTime(next));
+                    }}
+                  />
                 </View>
-
-                <Text style={styles.screenTitle}>
-                  {isCheckOut ? t("Check Out") : t("Check In")}
-                </Text>
-                {formError ? <Text style={styles.fieldError}>{formError}</Text> : null}
-
-                {formError && (step === "loading" || !session) ? (
-                  <Pressable style={styles.nextButton} onPress={bootstrap}>
-                    <Text style={styles.nextButtonText}>{t("Try again")}</Text>
-                  </Pressable>
-                ) : step === "loading" || !session ? (
-                  <ActivityIndicator color={AppColors.primary} style={{ marginVertical: 24 }} />
-                ) : (
-                  <ScrollView
-                    keyboardShouldPersistTaps="handled"
-                    showsVerticalScrollIndicator={false}
-                    contentContainerStyle={styles.content}
-                  >
-                    {showBack && stepHeading ? (
-                      <Text style={styles.stepTitle}>{stepHeading}</Text>
-                    ) : null}
+              </View>
+            </Modal>
+          ) : null}
+        </>
+      }
+    >
+      {formError && (step === "loading" || !session) ? null : step === "loading" || !session ? (
+        <ActivityIndicator color={AppColors.primary} style={{ marginVertical: 24 }} />
+      ) : (
+        <>
+          {showBack && stepHeading ? (
+            <Text style={styles.stepTitle}>{stepHeading}</Text>
+          ) : null}
 
                     {step === "summary" ? (
                       <>
+                        {isSimpleProject && startAddress ? (
+                          <>
+                            <Text style={styles.fieldLabel}>{t("Project")} :</Text>
+                            <Pressable
+                              style={styles.dateInput}
+                              disabled={(session.addressBuckets?.Project || []).length <= 1}
+                              onPress={() => setStep("startAddress")}
+                            >
+                              <Text style={styles.dateInputText} numberOfLines={1}>
+                                {startAddress.title || startAddress.address || "--"}
+                              </Text>
+                            </Pressable>
+                          </>
+                        ) : null}
+
                         {session.canEditDateTime || isSimpleProject ? (
                           <>
                             <Text style={styles.fieldLabel}>{t("Date")} :</Text>
@@ -519,7 +642,7 @@ export default function TimelineTravelCheckInOutModal({
                               {t("Comment")}
                               <Text style={styles.requiredMark}> *</Text>
                             </Text>
-                            <TextInput
+                            <PopupTextInput
                               style={styles.descriptionInput}
                               value={description}
                               onChangeText={(text) => {
@@ -560,21 +683,6 @@ export default function TimelineTravelCheckInOutModal({
                           </>
                         ) : null}
 
-                        <Pressable
-                          style={[styles.nextButton, submitting && styles.disabled]}
-                          onPress={goNextFromSummary}
-                          disabled={submitting}
-                        >
-                          <Text style={styles.nextButtonText}>
-                            {submitting
-                              ? t("Loading...")
-                              : isSimple
-                                ? isCheckOut
-                                  ? t("Check Out")
-                                  : t("Check In")
-                                : t("Next")}
-                          </Text>
-                        </Pressable>
                       </>
                     ) : null}
 
@@ -693,7 +801,7 @@ export default function TimelineTravelCheckInOutModal({
                           <Text style={styles.fieldLabel}>{t("Distance")} : </Text>
                           <Text style={styles.infoValue}>{distance || 0} Km</Text>
                         </View>
-                        <View style={[styles.infoRow, { marginBottom: 20 }]}>
+                        <View style={[styles.infoRow, { marginBottom: 8 }]}>
                           <Text style={styles.fieldLabel}>{t("Cost")} : </Text>
                           <Text style={styles.infoValue}>
                             {travelEnabled
@@ -703,22 +811,6 @@ export default function TimelineTravelCheckInOutModal({
                               : "0.00"}
                           </Text>
                         </View>
-                        <Pressable
-                          style={[styles.nextButton, submitting && styles.disabled]}
-                          onPress={() => {
-                            if (isCheckOut) setStep("checkoutExtra");
-                            else submit();
-                          }}
-                          disabled={submitting}
-                        >
-                          <Text style={styles.nextButtonText}>
-                            {submitting
-                              ? t("Loading...")
-                              : isCheckOut
-                                ? t("Next")
-                                : t("Check In")}
-                          </Text>
-                        </Pressable>
                       </>
                     ) : null}
 
@@ -761,7 +853,7 @@ export default function TimelineTravelCheckInOutModal({
                         </View>
 
                         <Text style={styles.sectionTitle}>{t("DESCRIPTION")}</Text>
-                        <TextInput
+                        <PopupTextInput
                           style={styles.descriptionInput}
                           value={description}
                           onChangeText={setDescription}
@@ -769,99 +861,11 @@ export default function TimelineTravelCheckInOutModal({
                           placeholderTextColor={AppColors.placeholder}
                           multiline
                         />
-
-                        <Pressable
-                          style={[styles.nextButton, submitting && styles.disabled]}
-                          onPress={submitCheckoutExtra}
-                          disabled={submitting}
-                        >
-                          <Text style={styles.nextButtonText}>
-                            {submitting ? t("Loading...") : t("Check Out")}
-                          </Text>
-                        </Pressable>
                       </>
                     ) : null}
-                  </ScrollView>
-                )}
-              </Animated.View>
-            </View>
-          )}
-        </View>
-
-      <AppDatePickerSheet
-        visible={datePickerOpen}
-        value={parseYmd(date)}
-        onConfirm={(next) => {
-          setDate(formatCicoDate(next));
-          setDatePickerOpen(false);
-        }}
-        onClose={() => setDatePickerOpen(false)}
-      />
-
-      <SelectionBottomSheet
-        visible={breakSheetVisible}
-        title={t("BREAK TIME")}
-        searchPlaceholder={t("Search")}
-        confirmText={t("Select")}
-        options={breakOptions}
-        selectedIds={breakTime ? [breakTime] : []}
-        onClose={() => setBreakSheetVisible(false)}
-        onConfirm={(selected) => {
-          const next = String(selected[0]?.id || "");
-          if (next) setBreakTime(next);
-          setBreakSheetVisible(false);
-        }}
-      />
-
-      {timePickerOpen && Platform.OS === "android" ? (
-        <DateTimePicker
-          value={parseHm(time)}
-          mode="time"
-          is24Hour
-          display="default"
-          onChange={(event: DateTimePickerEvent, next?: Date) => {
-            setTimePickerOpen(false);
-            if (event.type === "dismissed" || !next) return;
-            setTime(formatCicoTime(next));
-          }}
-        />
-      ) : null}
-
-      {timePickerOpen && Platform.OS !== "android" ? (
-        <Modal
-          visible
-          transparent
-          animationType="fade"
-          statusBarTranslucent
-          navigationBarTranslucent
-          onRequestClose={() => setTimePickerOpen(false)}
-        >
-          <View style={styles.timeOverlay}>
-            <Pressable style={styles.timeBackdrop} onPress={() => setTimePickerOpen(false)} />
-            <View style={[styles.timeSheet, { paddingBottom: modalPadding }]}>
-              <View style={styles.timeSheetHeader}>
-                <Pressable onPress={() => setTimePickerOpen(false)}>
-                  <Text style={styles.cancelText}>{t("Cancel")}</Text>
-                </Pressable>
-                <Text style={styles.screenTitle}>{t("Time")}</Text>
-                <Pressable onPress={() => setTimePickerOpen(false)}>
-                  <Text style={styles.doneText}>{t("Done")}</Text>
-                </Pressable>
-              </View>
-              <DateTimePicker
-                value={parseHm(time)}
-                mode="time"
-                display="spinner"
-                is24Hour
-                onChange={(_event: DateTimePickerEvent, next?: Date) => {
-                  if (next) setTime(formatCicoTime(next));
-                }}
-              />
-            </View>
-          </View>
-        </Modal>
-      ) : null}
-    </Modal>
+        </>
+      )}
+    </CenteredPopupModal>
   );
 }
 
@@ -1076,6 +1080,13 @@ const styles = StyleSheet.create({
     borderColor: AppColors.Boxgray,
     borderWidth: 1,
     borderRadius: 50,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  footerButton: {
+    backgroundColor: AppColors.primary,
+    borderRadius: 10,
+    minHeight: 48,
     alignItems: "center",
     justifyContent: "center",
   },

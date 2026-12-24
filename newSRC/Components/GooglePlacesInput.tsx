@@ -30,6 +30,7 @@ type GooglePlacesInputProps = {
   inputContainerStyle?: StyleProp<ViewStyle>;
   showIcon?: boolean;
   types?: string;
+  countryCodes?: string[];
 };
 
 export default function GooglePlacesInput({
@@ -41,6 +42,7 @@ export default function GooglePlacesInput({
   inputContainerStyle,
   showIcon = true,
   types,
+  countryCodes,
 }: GooglePlacesInputProps) {
   const [apiKey, setApiKey] = useState("");
   const [suggestions, setSuggestions] = useState<GooglePlacePrediction[]>([]);
@@ -58,6 +60,15 @@ export default function GooglePlacesInput({
       }
 
       try {
+        const normalizedCountries = (countryCodes ?? [])
+          .map((c) => String(c || "").trim().toLowerCase())
+          .filter((c) => /^[a-z]{2}$/.test(c))
+          .slice(0, 5);
+        const components =
+          normalizedCountries.length > 0
+            ? normalizedCountries.map((c) => `country:${c}`).join("|")
+            : undefined;
+
         const response = await axios.get(
           "https://maps.googleapis.com/maps/api/place/autocomplete/json",
           {
@@ -65,6 +76,7 @@ export default function GooglePlacesInput({
               input: text,
               key: apiKey,
               ...(types ? { types } : {}),
+              ...(components ? { components } : {}),
             },
           }
         );
@@ -73,7 +85,7 @@ export default function GooglePlacesInput({
         setSuggestions([]);
       }
     },
-    [apiKey, types]
+    [apiKey, types, countryCodes]
   );
 
   const handleChange = (text: string) => {

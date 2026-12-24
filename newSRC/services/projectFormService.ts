@@ -3,9 +3,9 @@ import apiConstants from "../utils/apiConstants";
 import { toAppApiError, isEmptyListResponse } from "../utils/apiError";
 import { getData } from "../utils/storeData";
 import {
-  collectIncludeInMailPhotoIds,
   fetchProjectFiles,
 } from "./projectService";
+import { resolveSelectedMailPhotoIds } from "../utils/projectPhotoSelection";
 
 /**
  * Match ERP-PORTAAL-PROJECTS-EXPO:
@@ -440,9 +440,9 @@ export async function sendProjectFormMail(
   submissionId: string | number
 ) {
   const auth = await getAuthPayload(projectId);
-  // Fresh files so latest folder include_in_mail toggles apply.
+  // Fresh files so latest folder & image-level selections apply.
   const files = await fetchProjectFiles(projectId);
-  const photoIds = collectIncludeInMailPhotoIds(files);
+  const photoIds = await resolveSelectedMailPhotoIds(projectId, files);
 
   const axiosRes = await apiClient.post(
     apiConstants.projectFormSendMail,

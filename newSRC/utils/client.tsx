@@ -1,7 +1,7 @@
 import axios from "axios";
 import { getData } from "./storeData";
 import { Keys } from "./Keys";
-import { clearAuthSession, isTokenExpiredMessage } from "./authSession";
+import { handleTokenExpiredLogout, isTokenExpiredMessage } from "./authSession";
 import { checkNetworkConnection } from "./networkStatus";
 import { createOfflineError, parseApiError, toAppApiError } from "./apiError";
 
@@ -93,7 +93,7 @@ apiClient.interceptors.response.use(
         url: response.config?.url,
         message: response.data?.message,
       });
-      clearAuthSession().catch(() => undefined);
+      handleTokenExpiredLogout().catch(() => undefined);
     }
 
     return response;
@@ -115,7 +115,7 @@ apiClient.interceptors.response.use(
         url: error.config?.url,
         message: parsed.message || bodyMessage,
       });
-      clearAuthSession().catch(() => undefined);
+      handleTokenExpiredLogout().catch(() => undefined);
     }
 
     return Promise.reject(toAppApiError(error));

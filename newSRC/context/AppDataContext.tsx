@@ -2,10 +2,12 @@ import React, {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { setOnAutoLogoutHandler } from "../utils/authSession";
 import apiClient from "../utils/client";
 import { apiConstants } from "../utils/apiConstants";
 import { clearInflightRequests } from "../utils/requestDedupe";
@@ -88,6 +90,11 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     clearInflightRequests();
     setPermissions(null);
   }, []);
+
+  useEffect(() => {
+    setOnAutoLogoutHandler(clearAppData);
+    return () => setOnAutoLogoutHandler(null);
+  }, [clearAppData]);
 
   const value = useMemo(
     () => ({

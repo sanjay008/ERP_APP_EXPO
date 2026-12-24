@@ -84,6 +84,21 @@ export default function RelationScreen() {
     return <Redirect href="/(app)/(tabs)/menu" />;
   }
 
+  const relationIconName = (
+    categoryId?: number | string | null
+  ): React.ComponentProps<typeof Ionicons>["name"] => {
+    switch (Number(categoryId)) {
+      case 1:
+        return "business-outline";
+      case 3:
+        return "home-outline";
+      case 4:
+        return "car-outline";
+      default:
+        return "people-outline";
+    }
+  };
+
   const renderItem = ({ item }: { item: QuickRelationItem }) => (
     <Pressable
       style={[styles.card, !canCreateRelations && styles.cardDisabled]}
@@ -91,7 +106,11 @@ export default function RelationScreen() {
       disabled={!canCreateRelations}
     >
       <View style={styles.iconBox}>
-        <Ionicons name="people-outline" size={22} color={iconColor(item.color)} />
+        <Ionicons
+          name={relationIconName(item.category_id)}
+          size={22}
+          color={iconColor(item.color)}
+        />
       </View>
       <View style={styles.cardBody}>
         <Text style={styles.title} numberOfLines={2}>

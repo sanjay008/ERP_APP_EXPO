@@ -59,6 +59,7 @@ type CountryPickerProps = {
   containerStyle?: StyleProp<ViewStyle>;
   disabled?: boolean;
   placeholder?: string;
+  autoPrefixNlMobile?: boolean;
 };
 
 type ListItem = MergedCountry & { _showDivider?: boolean };
@@ -72,11 +73,13 @@ const computeDropdownLayout = (
   anchor: AnchorRect,
   keyboardHeight = 0
 ): DropdownLayout => {
-  const { height: screenH, width: screenW } = Dimensions.get("window");
+  // Use full screen height so Android adjustResize does not double-subtract keyboardHeight.
+  const { height: screenH, width: screenW } = Dimensions.get("screen");
+  const topInset = Platform.OS === "ios" ? 54 : 36;
   const preferredMax = getPreferredMaxHeight();
-  const visibleBottom = screenH - keyboardHeight - BOTTOM_INSET;
+  const visibleBottom = Math.max(topInset + MIN_DROPDOWN_HEIGHT, screenH - keyboardHeight - BOTTOM_INSET);
   const spaceBelow = visibleBottom - (anchor.y + anchor.height);
-  const spaceAbove = anchor.y - BOTTOM_INSET;
+  const spaceAbove = anchor.y - topInset;
 
   let opensAbove = false;
   let height = preferredMax;
@@ -90,20 +93,25 @@ const computeDropdownLayout = (
     height = Math.min(preferredMax, spaceAbove);
     top = anchor.y - height;
   } else if (spaceBelow >= spaceAbove) {
-    height = Math.max(MIN_DROPDOWN_HEIGHT, Math.min(preferredMax, spaceBelow));
-    top = anchor.y + anchor.height;
+    height = Math.max(MIN_DROPDOWN_HEIGHT, Math.min(preferredMax, visibleBottom - topInset));
+    top = Math.max(topInset, Math.min(anchor.y + anchor.height, visibleBottom - height));
   } else {
     opensAbove = true;
-    height = Math.max(MIN_DROPDOWN_HEIGHT, Math.min(preferredMax, spaceAbove));
-    top = Math.max(BOTTOM_INSET, anchor.y - height);
+    height = Math.max(MIN_DROPDOWN_HEIGHT, Math.min(preferredMax, visibleBottom - topInset));
+    top = Math.max(topInset, Math.min(anchor.y - height, visibleBottom - height));
   }
 
+  // Final hard clamp so the dropdown is always fully visible above the keyboard
+  top = Math.max(topInset, Math.min(top, visibleBottom - MIN_DROPDOWN_HEIGHT));
+  height = Math.max(MIN_DROPDOWN_HEIGHT, Math.min(height, visibleBottom - top));
+
   const horizontalInset = 8;
+  const safeAnchorWidth = anchor.width > 0 ? anchor.width : screenW - horizontalInset * 2;
   const left = Math.max(
     horizontalInset,
-    Math.min(anchor.x, screenW - anchor.width - horizontalInset)
+    Math.min(anchor.x, screenW - safeAnchorWidth - horizontalInset)
   );
-  const width = Math.min(anchor.width, screenW - left - horizontalInset);
+  const width = Math.min(safeAnchorWidth, screenW - left - horizontalInset);
 
   return { top, left, width, height, opensAbove };
 };
@@ -145,6 +153,7 @@ export default function CountryPicker({
   containerStyle,
   disabled = false,
   placeholder = "Enter whatsapp number",
+  autoPrefixNlMobile = true,
 }: CountryPickerProps) {
   const { t } = useTranslation();
   const [selected, setSelected] = useState<MergedCountry | null>(null);
@@ -158,6 +167,7 @@ export default function CountryPicker({
     opensAbove: false,
   });
   const anchorRef = useRef<View>(null);
+  const lastAnchorRef = useRef<AnchorRect | null>(null);
   const keyboardHeightRef = useRef(0);
 
   const selectableCountries = useMemo(
@@ -177,15 +187,23 @@ export default function CountryPicker({
   }, [selectableCountries, countryCode]);
 
   useEffect(() => {
+    if (!autoPrefixNlMobile) return;
     if (String(countryCode ?? "31") !== "31") return;
     if (String(value ?? "").trim() !== "") return;
     setValue?.("06");
-  }, [countryCode, value, setValue]);
+  }, [autoPrefixNlMobile, countryCode, value, setValue]);
 
   const updateDropdownLayout = useCallback((keyboardHeight = 0) => {
     keyboardHeightRef.current = keyboardHeight;
+    if (lastAnchorRef.current && lastAnchorRef.current.width > 0) {
+      setDropdownLayout(computeDropdownLayout(lastAnchorRef.current, keyboardHeight));
+      return;
+    }
     anchorRef.current?.measureInWindow((x, y, width, height) => {
-      setDropdownLayout(computeDropdownLayout({ x, y, width, height }, keyboardHeight));
+      if (width > 0 && height > 0) {
+        lastAnchorRef.current = { x, y, width, height };
+        setDropdownLayout(computeDropdownLayout({ x, y, width, height }, keyboardHeight));
+      }
     });
   }, []);
 
@@ -228,7 +246,11 @@ export default function CountryPicker({
     setSearchQuery("");
     keyboardHeightRef.current = 0;
     anchorRef.current?.measureInWindow((x, y, width, height) => {
-      setDropdownLayout(computeDropdownLayout({ x, y, width, height }, 0));
+      const rect = { x, y, width, height };
+      if (width > 0 && height > 0) {
+        lastAnchorRef.current = rect;
+      }
+      setDropdownLayout(computeDropdownLayout(lastAnchorRef.current ?? rect, 0));
       setOpenState(true);
     });
   }, [disabled, setOpenState]);
@@ -270,7 +292,7 @@ export default function CountryPicker({
       setSelected(country);
       onSelect?.(country);
 
-      if (newCode === "31") {
+      if (newCode === "31" && autoPrefixNlMobile) {
         setValue?.("06");
       } else {
         const currentDigits = (value ?? "").replace(/\D/g, "");
@@ -385,10 +407,11 @@ export default function CountryPicker({
               )}
               style={[
                 styles.dropdownList,
-                { height: Math.max(MIN_LIST_HEIGHT, dropdownLayout.height - SEARCH_BAR_HEIGHT) },
+                { flex: 1 },
               ]}
               contentContainerStyle={styles.dropdownListContent}
               keyboardShouldPersistTaps="always"
+              removeClippedSubviews={false}
               showsVerticalScrollIndicator
               nestedScrollEnabled
               initialNumToRender={20}

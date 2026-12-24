@@ -1,6 +1,7 @@
 import React, { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  BackHandler,
   Platform,
   Pressable,
   StyleSheet,
@@ -10,7 +11,9 @@ import {
 import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view";
 import { Redirect, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
+import { Ionicons } from "@expo/vector-icons";
 import ScreenHeader from "../../Components/ScreenHeader";
+import CollapsibleSection from "../../Components/CollapsibleSection";
 import ApiFeedback from "../../Components/ApiFeedback";
 import FallBackImage from "../../Components/FallBackImage";
 import SelectionBottomSheet, { type SheetOption } from "../../Components/SelectionBottomSheet";
@@ -19,9 +22,9 @@ import { RegisterBackContext } from "../../constants/GoBackContext";
 import { useAppData } from "../../context/AppDataContext";
 import { useApiErrorState } from "../../hooks/useApiErrorState";
 import { hasPermission } from "../../utils/permissionFlags";
+import { resolveSelectedMailPhotoIds } from "../../utils/projectPhotoSelection";
 import {
   addProjectRelation,
-  collectIncludeInMailPhotoIds,
   fetchProjectDetails,
   fetchProjectFiles,
   fetchProjectRelationOptions,
@@ -30,6 +33,7 @@ import {
   type ProjectActivity,
   type ProjectDetail,
   type ProjectFilesData,
+  type ProjectMailAttachmentMode,
   type ProjectPerson,
   type ProjectRelationRecord,
   type ProjectRelationType,
@@ -237,8 +241,20 @@ export default function ProjectDetailsScreen() {
   const canUpdateProject = hasPermission(permissions, "project_mobile", "update");
   const canReadTasks = hasPermission(permissions, "tasks_mobile", "read");
   const canReadTickets = hasPermission(permissions, "project_ticket_mobile", "read");
+  const canReadDocuments = hasPermission(permissions, "project_documents_mobile", "read");
+  const canReadPhotos = hasPermission(permissions, "project_photos_mobile", "read");
   const canSendMail =
     hasPermission(permissions, "project_send_mail_mobile", "create") || canUpdateProject;
+
+  type ProjectSection =
+    | "contacts"
+    | "documents"
+    | "photos"
+    | "forms"
+    | "tasks"
+    | "tickets"
+    | "activity";
+  const [openSection, setOpenSection] = useState<ProjectSection | null>(null);
 
   const [data, setData] = useState<ProjectDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -250,6 +266,7 @@ export default function ProjectDetailsScreen() {
   const [mailContactId, setMailContactId] = useState<string | number | null>(null);
   const [mailFiles, setMailFiles] = useState<ProjectFilesData | null>(null);
   const [mailBusy, setMailBusy] = useState(false);
+  const [mailAttachmentMode, setMailAttachmentMode] = useState<ProjectMailAttachmentMode>("pdf");
   const { apiError, clearApiError, captureApiError } = useApiErrorState();
 
   const loadDetails = useCallback(async (silent = false) => {
@@ -340,8 +357,9 @@ export default function ProjectDetailsScreen() {
     [data?.connected_relaties]
   );
 
-  const openSendMail = () => {
+  const openSendMail = (mode: ProjectMailAttachmentMode = "pdf") => {
     if (mailBusy) return;
+    setMailAttachmentMode(mode);
     if (!mailContactOptions.length) {
       setToast({
         top: 45,
@@ -362,13 +380,13 @@ export default function ProjectDetailsScreen() {
     try {
       setMailBusy(true);
       setMailContactId(contactId);
-      // Fresh files so latest folder include_in_mail (after toggles) is used.
+      // Fresh files so latest folder & image-level selections are used.
       const files = await fetchProjectFiles(params.id);
-      const mailPhotoIds = collectIncludeInMailPhotoIds(files);
+      const mailPhotoIds = await resolveSelectedMailPhotoIds(params.id, files);
       if (!mailPhotoIds.length) {
         setToast({
           top: 45,
-          text: t("No photos"),
+          text: t("Select at least one photo."),
           type: "error",
           visible: true,
         });
@@ -408,7 +426,9 @@ export default function ProjectDetailsScreen() {
     }
     try {
       setMailBusy(true);
-      const response = await sendProjectMail(params.id, contactId, photoIds);
+      const response = await sendProjectMail(params.id, contactId, photoIds, {
+        attachmentMode: mailAttachmentMode,
+      });
       setToast({
         top: 45,
         text: response.message || t("Mail sent"),
@@ -430,9 +450,40 @@ export default function ProjectDetailsScreen() {
     }
   };
 
+  // Both send-mail buttons share the same styling/flow; only the attachment mode differs.
+  // Spinner shows only on the button that started the send.
+  const renderSendMailButton = (mode: ProjectMailAttachmentMode, label: string) => {
+    const isActive = mailBusy && mailAttachmentMode === mode;
+    return (
+      <Pressable
+        key={`send-mail-${mode}`}
+        style={[styles.sendMailBtn, mailBusy && styles.sendMailBtnDisabled]}
+        onPress={() => openSendMail(mode)}
+        disabled={mailBusy}
+      >
+        {isActive ? (
+          <ActivityIndicator color={AppColors.white} />
+        ) : (
+          <>
+            <FallBackImage
+              source={Images.ConnectionMail}
+              style={styles.sendMailIcon}
+              resizeMode="contain"
+            />
+            <Text style={styles.sendMailBtnText}>{label}</Text>
+          </>
+        )}
+      </Pressable>
+    );
+  };
+
   const headerTitle = data?.project_name || params.title || t("Projects");
   // Website: Project nr = project id (get_project_details). Read-only.
   const projectNr = String(data?.id ?? params.id ?? "").trim() || "--";
+
+  const toggleSection = (key: ProjectSection) => {
+    setOpenSection((prev) => (prev === key ? null : key));
+  };
 
   if (!canReadProjects) {
     return <Redirect href="/(app)/(tabs)/menu" />;
@@ -529,111 +580,161 @@ export default function ProjectDetailsScreen() {
             </View>
           </SectionCard>
 
-          <SectionTitle title={t("Owner")} onAdd={canUpdateProject ? () => void openRelationOptions("owner") : undefined} />
-          <SectionCard>
-            {data?.relaties_owners?.length ? (
-              data.relaties_owners.map((person, index) => (
-                <PersonRow key={`owner-${index}`} person={person} />
-              ))
-            ) : (
-              <Text style={styles.emptyMeta}>--</Text>
-            )}
-          </SectionCard>
-
-          <SectionTitle title={t("Contact")} onAdd={canUpdateProject ? () => void openRelationOptions("contact") : undefined} />
-          <SectionCard>
-            {data?.connected_relaties?.length ? (
-              data.connected_relaties.map((person, index) => (
-                <PersonRow key={`contact-${index}`} person={person} />
-              ))
-            ) : (
-              <Text style={styles.emptyMeta}>--</Text>
-            )}
-          </SectionCard>
-
-          <SectionTitle title={t("Member")} onAdd={canUpdateProject ? () => void openRelationOptions("member") : undefined} />
-          <SectionCard>
-            {data?.relaties_members?.length ? (
-              data.relaties_members.map((person, index) => (
-                <PersonRow key={`member-${index}`} person={person} />
-              ))
-            ) : (
-              <Text style={styles.emptyMeta}>--</Text>
-            )}
-          </SectionCard>
-
-          {data?.project_activity?.length ? (
-            <>
-              <SectionTitle title={t("Project Activity")} />
-              <SectionCard>
-                {data.project_activity.map((activity, index) => (
-                  <ActivityCard key={`activity-${index}`} activity={activity} />
-                ))}
-              </SectionCard>
-            </>
-          ) : null}
-
-          {canReadTasks && data?.task_data?.length ? (
-            <>
-              <SectionTitle title={t("Tasks")} />
-              <SectionCard>
-                {data.task_data.map((task, index) => (
-                  <TaskCard key={`task-${index}`} task={task} />
-                ))}
-              </SectionCard>
-            </>
-          ) : null}
-
-          {canReadTickets && data?.ticket_data?.length ? (
-            <>
-              <SectionTitle title={t("Ticket")} />
-              <SectionCard>
-                {data.ticket_data.map((ticket, index) => (
-                  <TicketCard
-                    key={`ticket-${ticket.id ?? index}`}
-                    ticket={ticket}
-                    onPress={
-                      ticket.id != null
-                        ? () =>
-                            router.push({
-                              pathname: "/(app)/tickets/[id]",
-                              params: {
-                                id: String(ticket.id),
-                                item: JSON.stringify(ticket),
-                              },
-                            })
-                        : undefined
-                    }
-                  />
-                ))}
-              </SectionCard>
-            </>
-          ) : null}
-
-          <ProjectFormsSections projectId={params.id || data?.id} />
-
-          {canSendMail ? (
-            <Pressable
-              style={[styles.sendMailBtn, mailBusy && styles.sendMailBtnDisabled]}
-              onPress={openSendMail}
-              disabled={mailBusy}
+          <View style={styles.hubMenu}>
+            {/* 1. Project Contacts */}
+            <CollapsibleSection
+              title={t("Project Contacts")}
+              icon="people-outline"
+              expanded={openSection === "contacts"}
+              onToggle={() => toggleSection("contacts")}
             >
-              {mailBusy ? (
-                <ActivityIndicator color={AppColors.white} />
-              ) : (
-                <>
-                  <FallBackImage
-                    source={Images.ConnectionMail}
-                    style={styles.sendMailIcon}
-                    resizeMode="contain"
-                  />
-                  <Text style={styles.sendMailBtnText}>{t("Send mail")}</Text>
-                </>
-              )}
-            </Pressable>
-          ) : null}
+              <SectionTitle
+                title={t("Owner")}
+                onAdd={canUpdateProject ? () => void openRelationOptions("owner") : undefined}
+              />
+              <SectionCard>
+                {data?.relaties_owners?.length ? (
+                  data.relaties_owners.map((person, index) => (
+                    <PersonRow key={`owner-${index}`} person={person} />
+                  ))
+                ) : (
+                  <Text style={styles.emptyMeta}>--</Text>
+                )}
+              </SectionCard>
 
-          <ProjectFilesSections projectId={params.id || data?.id} />
+              <SectionTitle
+                title={t("Contact")}
+                onAdd={canUpdateProject ? () => void openRelationOptions("contact") : undefined}
+              />
+              <SectionCard>
+                {data?.connected_relaties?.length ? (
+                  data.connected_relaties.map((person, index) => (
+                    <PersonRow key={`contact-${index}`} person={person} />
+                  ))
+                ) : (
+                  <Text style={styles.emptyMeta}>--</Text>
+                )}
+              </SectionCard>
+
+              <SectionTitle
+                title={t("Member")}
+                onAdd={canUpdateProject ? () => void openRelationOptions("member") : undefined}
+              />
+              <SectionCard>
+                {data?.relaties_members?.length ? (
+                  data.relaties_members.map((person, index) => (
+                    <PersonRow key={`member-${index}`} person={person} />
+                  ))
+                ) : (
+                  <Text style={styles.emptyMeta}>--</Text>
+                )}
+              </SectionCard>
+            </CollapsibleSection>
+
+            {/* 2. Project Documents */}
+            {canReadDocuments ? (
+              <CollapsibleSection
+                title={t("Project Documents")}
+                icon="document-text-outline"
+                expanded={openSection === "documents"}
+                onToggle={() => toggleSection("documents")}
+              >
+                <ProjectFilesSections projectId={params.id || data?.id} mode="documents" />
+              </CollapsibleSection>
+            ) : null}
+
+            {/* 3. Project Photo's */}
+            {canReadPhotos ? (
+              <CollapsibleSection
+                title={t("Project Photo's")}
+                icon="images-outline"
+                expanded={openSection === "photos"}
+                onToggle={() => toggleSection("photos")}
+              >
+                <ProjectFilesSections projectId={params.id || data?.id} mode="photos" />
+                {canSendMail
+                  ? renderSendMailButton("pdf", t("Send email (1 x PDF)"))
+                  : null}
+                {canSendMail
+                  ? renderSendMailButton("jpg", t("Send email (separate JPG attachments)"))
+                  : null}
+              </CollapsibleSection>
+            ) : null}
+
+            {/* 4. Project Forms */}
+            <CollapsibleSection
+              title={t("Project Forms")}
+              icon="clipboard-outline"
+              expanded={openSection === "forms"}
+              onToggle={() => toggleSection("forms")}
+            >
+              <ProjectFormsSections projectId={params.id || data?.id} />
+            </CollapsibleSection>
+
+            {/* 5. Tasks (when present) */}
+            {canReadTasks && data?.task_data?.length ? (
+              <CollapsibleSection
+                title={t("Tasks")}
+                icon="checkbox-outline"
+                expanded={openSection === "tasks"}
+                onToggle={() => toggleSection("tasks")}
+              >
+                <SectionCard>
+                  {data.task_data.map((task, index) => (
+                    <TaskCard key={`task-${index}`} task={task} />
+                  ))}
+                </SectionCard>
+              </CollapsibleSection>
+            ) : null}
+
+            {/* 6. Tickets (when present) */}
+            {canReadTickets && data?.ticket_data?.length ? (
+              <CollapsibleSection
+                title={t("Ticket")}
+                icon="pricetag-outline"
+                expanded={openSection === "tickets"}
+                onToggle={() => toggleSection("tickets")}
+              >
+                <SectionCard>
+                  {data.ticket_data.map((ticket, index) => (
+                    <TicketCard
+                      key={`ticket-${ticket.id ?? index}`}
+                      ticket={ticket}
+                      onPress={
+                        ticket.id != null
+                          ? () =>
+                              router.push({
+                                pathname: "/(app)/tickets/[id]",
+                                params: {
+                                  id: String(ticket.id),
+                                  item: JSON.stringify(ticket),
+                                },
+                              })
+                          : undefined
+                      }
+                    />
+                  ))}
+                </SectionCard>
+              </CollapsibleSection>
+            ) : null}
+
+            {/* 7. Activity (when present) */}
+            {data?.project_activity?.length ? (
+              <CollapsibleSection
+                title={t("Project Activity")}
+                icon="time-outline"
+                expanded={openSection === "activity"}
+                onToggle={() => toggleSection("activity")}
+              >
+                <SectionCard>
+                  {data.project_activity.map((activity, index) => (
+                    <ActivityCard key={`activity-${index}`} activity={activity} />
+                  ))}
+                </SectionCard>
+              </CollapsibleSection>
+            ) : null}
+          </View>
+
           <View style={styles.bottomSpacer} />
         </KeyboardAwareScrollView>
       )}
@@ -678,6 +779,7 @@ export default function ProjectDetailsScreen() {
 
       <ProjectSendMailPhotosSheet
         visible={mailPhotosSheetVisible}
+        projectId={params.id}
         files={mailFiles}
         sending={mailBusy}
         onClose={() => {
@@ -709,6 +811,36 @@ const styles = StyleSheet.create({
   },
   bottomSpacer: {
     height: 24,
+  },
+  hubMenu: {
+    marginTop: 14,
+    gap: 10,
+  },
+  hubMenuBtn: {
+    minHeight: 52,
+    borderRadius: 8,
+    backgroundColor: "#7E3AF2",
+    paddingHorizontal: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  hubMenuBtnPressed: {
+    opacity: 0.88,
+  },
+  hubMenuLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  hubMenuText: {
+    color: AppColors.white,
+    fontSize: 15,
+    fontFamily: FONTS.LexendSemiBold,
+  },
+  collapsibleBody: {
+    paddingTop: 8,
+    paddingBottom: 4,
   },
   sendMailBtn: {
     marginTop: 8,

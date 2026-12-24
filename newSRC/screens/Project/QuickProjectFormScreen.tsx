@@ -120,7 +120,7 @@ export default function QuickProjectFormScreen() {
   const onToggleOrder = (value: boolean) => {
     setCreateOrder(value);
     if (value) {
-      const next = projectName.trim() || selectedPerson?.name || selectedCompany?.name || "";
+      const next = projectName.trim() || selectedCompany?.name || selectedPerson?.name || "";
       if (next) setOrderTitle(next);
     } else {
       setOrderTitle("");
@@ -142,7 +142,9 @@ export default function QuickProjectFormScreen() {
   const onSelectPerson = (person: QuickCreatePerson) => {
     setPersonId(optionId(person.id));
     setErrors((prev) => ({ ...prev, person_id: "" }));
-    applySuggestedName(person.name);
+    if (!selectedCompany?.name?.trim()) {
+      applySuggestedName(person.name);
+    }
   };
 
   const validate = () => {

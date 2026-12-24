@@ -324,6 +324,154 @@ export function formatCicoTime(date = new Date()) {
   return `${hours}:${minutes}`;
 }
 
+export function hmToMinutes(hm: string): number {
+  const [h, m] = String(hm || "")
+    .trim()
+    .split(":")
+    .map((n) => Number(n));
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return NaN;
+  return h * 60 + m;
+}
+
+export function minutesToHm(totalMinutes: number): string {
+  const safe = Math.max(0, Math.floor(Number(totalMinutes) || 0));
+  const hours = Math.floor(safe / 60);
+  const mins = safe % 60;
+  return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
+}
+
+export type OverlapCheckEntry = {
+  date?: string | null;
+  check_in_date?: string | null;
+  check_in_out_date?: string | null;
+  check_in_time?: string | null;
+  check_out_time?: string | null;
+};
+
+function normalizeYmd(raw?: string | null): string {
+  const value = String(raw || "").trim();
+  if (!value) return "";
+  const iso = value.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (iso) return iso[1];
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return formatCicoDate(parsed);
+}
+
+export function hasOverlappingTimelineEntry(
+  entries: OverlapCheckEntry[],
+  dateYmd: string,
+  checkInHm: string,
+  checkOutHm: string
+): boolean {
+  const newStart = hmToMinutes(checkInHm);
+  const newEnd = hmToMinutes(checkOutHm);
+  if (!Number.isFinite(newStart) || !Number.isFinite(newEnd) || newEnd <= newStart) {
+    return false;
+  }
+
+  for (const item of entries) {
+    const itemDate = normalizeYmd(
+      item.check_in_out_date || item.check_in_date || item.date
+    );
+    if (!itemDate || itemDate !== dateYmd) continue;
+
+    const existingStart = hmToMinutes(String(item.check_in_time || "").slice(0, 5));
+    if (!Number.isFinite(existingStart)) continue;
+
+    const existingOutRaw = String(item.check_out_time || "").trim();
+    if (!existingOutRaw) {
+      // Open check-in on the same day overlaps any entry ending after it started
+      if (newEnd > existingStart) return true;
+      continue;
+    }
+
+    const existingEnd = hmToMinutes(existingOutRaw.slice(0, 5));
+    if (!Number.isFinite(existingEnd)) continue;
+
+    if (newStart < existingEnd && newEnd > existingStart) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export async function performCicoAllInOne(params: {
+  project: CicoAddressItem;
+  date: string;
+  checkInTime: string;
+  checkOutTime: string;
+  breakMinutes: number;
+  description: string;
+  session: CicoSession;
+  coords?: CicoCoords | null;
+}) {
+  const {
+    project,
+    date,
+    checkInTime,
+    checkOutTime,
+    breakMinutes,
+    description,
+    session,
+    coords,
+  } = params;
+
+  const checkInRes = (await performCicoCheckIn({
+    isSimple: true,
+    date,
+    time: checkInTime,
+    startType: "Project",
+    startAddress: project,
+    endType: "Project",
+    endAddress: project,
+    distance: 0,
+    tripCost: 0,
+    travelCostEnabled: false,
+    coords,
+    session,
+  })) as any;
+
+  let checkInId: number | string | null =
+    checkInRes?.data?.id ??
+    checkInRes?.data?.check_in_id ??
+    checkInRes?.check_in_id ??
+    checkInRes?.id ??
+    null;
+
+  if (checkInId == null || checkInId === "") {
+    const refreshed = await fetchCicoSession(date);
+    checkInId = refreshed.openCheckInId ?? null;
+  }
+
+  if (checkInId == null || checkInId === "") {
+    throw toAppApiError({ message: "Check-in saved, but missing check-in id for check-out" });
+  }
+
+  return performCicoCheckOut({
+    isSimple: true,
+    date,
+    time: checkOutTime,
+    startType: "Project",
+    startAddress: project,
+    endType: "Project",
+    endAddress: project,
+    distance: 0,
+    tripCost: 0,
+    travelCostEnabled: false,
+    coords,
+    session: {
+      ...session,
+      openCheckInId: checkInId,
+    },
+    breakTime: minutesToHm(breakMinutes),
+    description: description.trim(),
+    stopTime: true,
+    closingDay: true,
+  });
+}
+
 export function getTypeOptions(
   session: CicoSession,
   kind: "start" | "end"

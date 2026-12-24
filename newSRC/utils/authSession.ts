@@ -1,3 +1,4 @@
+import { router } from "expo-router";
 import { clearAllData, getData, storeData } from "./storeData";
 import { readLogoutPreserveBundle, writeLogoutPreserveBundle } from "./multiAccountSession";
 import { authLog, summarizeUserPayload } from "./authDebug";
@@ -33,7 +34,8 @@ type StoredUserData = {
 
 export function isTokenExpiredMessage(message?: unknown): boolean {
   if (typeof message !== "string") return false;
-  return message.toLowerCase().includes("token expired");
+  const normalized = message.toLowerCase();
+  return normalized.includes("token expired") || normalized.includes("expired token");
 }
 
 export function isProfileIncomplete(data?: StoredUserData | null): boolean {
@@ -103,6 +105,48 @@ export async function logoutAndPreservePreferences(): Promise<void> {
 export async function clearAuthSession(): Promise<void> {
   authLog("clearAuthSession");
   await logoutAndPreservePreferences();
+}
+
+let onAutoLogoutHandler: (() => void) | null = null;
+let inFlightAutoLogout: Promise<void> | null = null;
+let lastAutoLogoutAt = 0;
+
+/** Register app-level cleanup (e.g. AppDataContext.clearAppData) to run on automatic logout. */
+export function setOnAutoLogoutHandler(handler: (() => void) | null): void {
+  onAutoLogoutHandler = handler;
+}
+
+/**
+ * Automatically log out the user and redirect to company login when any API returns "Token Expired".
+ * Single-flight guarded so concurrent failing requests only trigger logout once.
+ */
+export async function handleTokenExpiredLogout(): Promise<void> {
+  if (inFlightAutoLogout) {
+    return inFlightAutoLogout;
+  }
+  if (Date.now() - lastAutoLogoutAt < 3000) {
+    return;
+  }
+
+  inFlightAutoLogout = (async () => {
+    try {
+      authLog("handleTokenExpiredLogout:start");
+      lastAutoLogoutAt = Date.now();
+      await clearAuthSession();
+      onAutoLogoutHandler?.();
+      try {
+        router.replace("/registration/company");
+      } catch (navError) {
+        authLog("handleTokenExpiredLogout:nav_error", {
+          error: navError instanceof Error ? navError.message : String(navError),
+        });
+      }
+    } finally {
+      inFlightAutoLogout = null;
+    }
+  })();
+
+  return inFlightAutoLogout;
 }
 
 /** Verify stored token with server; clears session when expired. */

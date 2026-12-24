@@ -431,17 +431,27 @@ export type ProjectFileItem = {
   include_in_mail?: boolean;
 };
 
+export type ProjectFolderTemplate = {
+  key: string;
+  label: string;
+  subfolders: string[];
+};
+
 export type ProjectFilesData = {
   folders: ProjectFileItem[];
   documents: ProjectFileItem[];
   photos: ProjectFileItem[];
+  folder_templates?: ProjectFolderTemplate[];
 };
 
 export type ProjectPhotoFolderRow = {
   id?: string | number;
   name: string;
+  /** Display segment for the current tree level (e.g. "NM" for "KX1250-A/01/NM"). */
+  displayName?: string;
   include_in_mail: boolean;
   photoCount: number;
+  hasSubfolders?: boolean;
 };
 
 function parseIncludeInMail(value: unknown): boolean {
@@ -495,6 +505,23 @@ function parseFileList(raw: unknown): ProjectFileItem[] {
   return [];
 }
 
+function parseFolderTemplates(raw: unknown): ProjectFolderTemplate[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((entry) => {
+      const item = asRecord(entry);
+      if (!item) return null;
+      const key = String(item.key ?? "").trim();
+      const label = String(item.label ?? key).trim();
+      if (!key) return null;
+      const subfolders = Array.isArray(item.subfolders)
+        ? item.subfolders.map((s) => String(s ?? "").trim()).filter(Boolean)
+        : [];
+      return { key, label, subfolders };
+    })
+    .filter((item): item is ProjectFolderTemplate => item != null);
+}
+
 function parseProjectFiles(raw: unknown): ProjectFilesData {
   const root = asRecord(raw);
   const nested = asRecord(root?.data);
@@ -503,6 +530,9 @@ function parseProjectFiles(raw: unknown): ProjectFilesData {
     folders: parseFileList(source.folders),
     documents: parseFileList(source.documents),
     photos: parseFileList(source.photos),
+    folder_templates: parseFolderTemplates(
+      source.folder_templates ?? root?.folder_templates
+    ),
   };
 }
 
@@ -533,37 +563,93 @@ export function collectProjectFolderNames(data: ProjectFilesData) {
   return [...names];
 }
 
-/** Folder rows for Photos list + mail switch (uses data.folders include_in_mail). */
-export function buildPhotoFolderRows(data: ProjectFilesData, fallbackName = "Photos"): ProjectPhotoFolderRow[] {
+export function normalizeFolderPath(raw?: string | null): string {
+  return String(raw || "")
+    .split("/")
+    .map((seg) => seg.trim())
+    .filter(Boolean)
+    .join("/");
+}
+
+export function isFolderPathInside(path: string, parentPath: string): boolean {
+  const cleanPath = normalizeFolderPath(path);
+  const cleanParent = normalizeFolderPath(parentPath);
+  if (!cleanParent) return Boolean(cleanPath);
+  return cleanPath === cleanParent || cleanPath.startsWith(`${cleanParent}/`);
+}
+
+/**
+ * Returns immediate child folder rows under `parentPath` ("" for root).
+ * Photo counts are aggregated recursively across the folder and its subfolders.
+ */
+export function buildChildFolderRows(
+  data: ProjectFilesData,
+  parentPath = "",
+  fallbackName = "Photos"
+): ProjectPhotoFolderRow[] {
+  const cleanParent = normalizeFolderPath(parentPath);
+  const prefix = cleanParent ? `${cleanParent}/` : "";
   const map = new Map<string, ProjectPhotoFolderRow>();
+  const folderByPath = new Map<string, ProjectFileItem>();
 
   data.folders.forEach((item) => {
-    const name = projectFolderName(item);
-    if (!name) return;
-    map.set(name, {
-      id: item.id,
-      name,
-      include_in_mail: Boolean(item.include_in_mail),
+    const full = normalizeFolderPath(projectFolderName(item));
+    if (full) folderByPath.set(full, item);
+  });
+
+  const allPaths = new Set<string>();
+  data.folders.forEach((item) => {
+    const full = normalizeFolderPath(projectFolderName(item));
+    if (full) allPaths.add(full);
+  });
+  data.photos.forEach((photo) => {
+    const full = normalizeFolderPath(projectFolderName(photo) || fallbackName);
+    if (full) allPaths.add(full);
+  });
+
+  allPaths.forEach((full) => {
+    if (prefix && !full.startsWith(prefix)) return;
+    const remainder = prefix ? full.slice(prefix.length) : full;
+    if (!remainder) return;
+    const segments = remainder.split("/").filter(Boolean);
+    if (!segments.length) return;
+    const childDisplay = segments[0];
+    const childFullPath = prefix ? `${prefix}${childDisplay}` : childDisplay;
+    const hasNested = segments.length > 1;
+
+    const existing = map.get(childFullPath);
+    if (existing) {
+      if (hasNested) existing.hasSubfolders = true;
+      return;
+    }
+
+    const folderRecord = folderByPath.get(childFullPath);
+    map.set(childFullPath, {
+      id: folderRecord?.id,
+      name: childFullPath,
+      displayName: childDisplay,
+      include_in_mail: Boolean(folderRecord?.include_in_mail),
       photoCount: 0,
+      hasSubfolders: hasNested,
     });
   });
 
   data.photos.forEach((photo) => {
-    const name = projectFolderName(photo) || fallbackName;
-    const existing = map.get(name);
-    if (existing) {
-      existing.photoCount += 1;
-      return;
-    }
-    map.set(name, {
-      id: undefined,
-      name,
-      include_in_mail: false,
-      photoCount: 1,
+    const photoPath = normalizeFolderPath(projectFolderName(photo) || fallbackName);
+    if (!photoPath) return;
+    map.forEach((row) => {
+      if (isFolderPathInside(photoPath, row.name)) {
+        row.photoCount += 1;
+      }
     });
   });
 
   return Array.from(map.values());
+}
+
+/** Folder rows for Photos list + mail switch (uses data.folders include_in_mail). */
+export function buildPhotoFolderRows(data: ProjectFilesData, fallbackName = "Photos"): ProjectPhotoFolderRow[] {
+  return buildChildFolderRows(data, "", fallbackName);
 }
 
 export function folderIncludeMap(data: ProjectFilesData): Record<string, boolean> {
@@ -647,9 +733,12 @@ export async function uploadProjectDocument(
 export async function createProjectPhotoFolders(
   projectId: string | number,
   folderCount: number,
-  folderName: string
+  folderName: string,
+  options?: { template?: string; parentFolder?: string }
 ) {
   const ctx = await getUserContext();
+  const template = options?.template?.trim();
+  const parentFolder = normalizeFolderPath(options?.parentFolder);
   const response = await ApiService(apiConstants.projectPhotoFolders, {
     includeToken: true,
     customData: {
@@ -659,6 +748,8 @@ export async function createProjectPhotoFolders(
       project_id: projectId,
       folder_count: folderCount,
       folder_name: folderName,
+      ...(template ? { template } : {}),
+      ...(parentFolder ? { parent_folder: parentFolder } : {}),
     },
   });
 
@@ -758,6 +849,29 @@ export async function uploadProjectPhoto(
   return response;
 }
 
+export async function deleteProjectPhotoFolder(
+  projectId: string | number,
+  folderId: string | number
+) {
+  const ctx = await getUserContext();
+  const response = await ApiService(apiConstants.projectDeletePhotoFolder, {
+    includeToken: true,
+    customData: {
+      relaties_id: ctx.relaties_id,
+      role: ctx.role,
+      user_id: ctx.user_id,
+      project_id: projectId,
+      folder_id: folderId,
+    },
+  });
+
+  if (!response?.status) {
+    throw toAppApiError(response);
+  }
+
+  return response;
+}
+
 export async function togglePhotoFolderMail(
   folderId: string | number,
   includeInMail: boolean
@@ -793,12 +907,17 @@ export async function togglePhotoFolderMail(
   };
 }
 
+/** "pdf" = one combined PDF (default). "jpg" = each selected photo as a separate JPG attachment. */
+export type ProjectMailAttachmentMode = "pdf" | "jpg";
+
 export type SendProjectMailOptions = {
   /**
    * Formulier submission id — same field website/APK use so backend can
    * include the form PDF with photos (form PDF as combined page).
    */
   formAnswerSheetId?: string | number | null;
+  /** Omitted / "pdf" keeps the existing request payload unchanged. */
+  attachmentMode?: ProjectMailAttachmentMode;
 };
 
 export async function sendProjectMail(
@@ -829,6 +948,8 @@ export async function sendProjectMail(
             form_answer_sheet_id: formAnswerSheetId,
           }
         : {}),
+      // Backend sends 1 combined PDF ("pdf", default) or separate JPG attachments ("jpg").
+      send_mode: options?.attachmentMode === "jpg" ? "jpg" : "pdf",
     },
   });
 

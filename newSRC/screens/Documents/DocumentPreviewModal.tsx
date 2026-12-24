@@ -26,6 +26,7 @@ type Props = {
   imageUri?: string | null;
   downloadUrl?: string | null;
   fileType?: string | null;
+  onCrop?: () => void;
   onClose: () => void;
 };
 
@@ -35,6 +36,7 @@ export default function DocumentPreviewModal({
   imageUri,
   downloadUrl,
   fileType,
+  onCrop,
   onClose,
 }: Props) {
   const { t } = useTranslation();
@@ -128,22 +130,34 @@ export default function DocumentPreviewModal({
         </View>
 
         <View style={[styles.footer, { paddingBottom: modalPadding }]}>
-          {downloadUrl ? (
-            <Pressable
-              style={[styles.downloadBtn, downloading && styles.downloadBtnDisabled]}
-              onPress={() => void onDownload()}
-              disabled={downloading}
-            >
-              {downloading ? (
-                <ActivityIndicator color={Colors.white} size="small" />
-              ) : (
-                <>
-                  <Ionicons name="download-outline" size={18} color={Colors.white} />
-                  <Text style={styles.downloadText}>{t("Download")}</Text>
-                </>
-              )}
-            </Pressable>
-          ) : null}
+          <View style={styles.footerActionRow}>
+            {onCrop && !isPdf && imageUri ? (
+              <Pressable style={[styles.cropBtn, styles.footerActionFlex]} onPress={onCrop}>
+                <Ionicons name="crop-outline" size={18} color={Colors.white} />
+                <Text style={styles.downloadText}>{t("Crop")}</Text>
+              </Pressable>
+            ) : null}
+            {downloadUrl ? (
+              <Pressable
+                style={[
+                  styles.downloadBtn,
+                  styles.footerActionFlex,
+                  downloading && styles.downloadBtnDisabled,
+                ]}
+                onPress={() => void onDownload()}
+                disabled={downloading}
+              >
+                {downloading ? (
+                  <ActivityIndicator color={Colors.white} size="small" />
+                ) : (
+                  <>
+                    <Ionicons name="download-outline" size={18} color={Colors.white} />
+                    <Text style={styles.downloadText}>{t("Download")}</Text>
+                  </>
+                )}
+              </Pressable>
+            ) : null}
+          </View>
           <Pressable style={styles.secondaryClose} onPress={onClose}>
             <Text style={styles.secondaryCloseText}>{t("Close")}</Text>
           </Pressable>
@@ -223,6 +237,24 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 8,
     gap: 10,
+  },
+  footerActionRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  footerActionFlex: {
+    flex: 1,
+  },
+  cropBtn: {
+    minHeight: 48,
+    borderRadius: 7,
+    backgroundColor: "#1E293B",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.2)",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
   },
   downloadBtn: {
     minHeight: 48,

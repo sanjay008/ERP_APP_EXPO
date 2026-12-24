@@ -21,6 +21,11 @@ import {
   type ProjectFilesData,
 } from "../services/projectService";
 import { projectFileLabel, projectFileUrl } from "../screens/Project/ProjectFilesSections";
+import {
+  getPhotoMailSelection,
+  isPhotoSelectedForMail,
+  type PhotoMailSelectionMap,
+} from "../utils/projectPhotoSelection";
 import { useScreenInsets } from "../utils/screenInsets";
 import { AppColors } from "../utils/theme";
 import { FONTS } from "../utils/FONTS";
@@ -35,6 +40,7 @@ type PhotoGroup = {
 
 type Props = {
   visible: boolean;
+  projectId?: string | number | null;
   files: ProjectFilesData | null;
   loading?: boolean;
   sending?: boolean;
@@ -52,6 +58,7 @@ function Checkbox({ selected }: { selected: boolean }) {
 
 export default function ProjectSendMailPhotosSheet({
   visible,
+  projectId,
   files,
   loading = false,
   sending = false,
@@ -62,8 +69,23 @@ export default function ProjectSendMailPhotosSheet({
   const { footerPadding } = useScreenInsets();
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<Array<string | number>>([]);
+  const [selectionMap, setSelectionMap] = useState<PhotoMailSelectionMap>({});
 
-  // Client: only folders with Mail switch ON are eligible for mail.
+  useEffect(() => {
+    let active = true;
+    if (!visible || projectId == null || projectId === "") {
+      setSelectionMap({});
+      return;
+    }
+    void getPhotoMailSelection(projectId).then((saved) => {
+      if (active) setSelectionMap(saved);
+    });
+    return () => {
+      active = false;
+    };
+  }, [visible, projectId]);
+
+  // Include folders that are Green (all) or Orange (some photos selected at image level).
   const groups = useMemo<PhotoGroup[]>(() => {
     if (!files) return [];
     const includeByFolder = folderIncludeMap(files);
@@ -71,7 +93,13 @@ export default function ProjectSendMailPhotosSheet({
 
     files.photos.forEach((photo) => {
       const name = projectFolderName(photo) || t("Photos");
-      if (includeByFolder[name] !== true) return;
+      const folderIncluded = includeByFolder[name] === true;
+      const photoSelected = isPhotoSelectedForMail(
+        projectFileId(photo),
+        folderIncluded,
+        selectionMap
+      );
+      if (!folderIncluded && !photoSelected) return;
       const list = map.get(name) ?? [];
       list.push(photo);
       map.set(name, list);
@@ -82,18 +110,26 @@ export default function ProjectSendMailPhotosSheet({
       includeInMail: true,
       photos,
     }));
-  }, [files, t]);
+  }, [files, selectionMap, t]);
 
   useEffect(() => {
     if (!visible || !files) return;
     setSearch("");
-    // Pre-check every photo from switch-ON folders.
+    const includeByFolder = folderIncludeMap(files);
     const preselected = groups
       .flatMap((group) => group.photos)
+      .filter((photo) => {
+        const name = projectFolderName(photo) || t("Photos");
+        return isPhotoSelectedForMail(
+          projectFileId(photo),
+          includeByFolder[name] === true,
+          selectionMap
+        );
+      })
       .map((photo) => projectFileId(photo))
       .filter((id): id is string | number => id != null && id !== "");
     setSelectedIds(preselected);
-  }, [visible, files, groups]);
+  }, [visible, files, groups, selectionMap, t]);
 
   const filteredGroups = useMemo(() => {
     const query = search.trim().toLowerCase();

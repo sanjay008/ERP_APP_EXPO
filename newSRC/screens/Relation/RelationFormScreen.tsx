@@ -115,6 +115,83 @@ export default function RelationFormScreen() {
 
   const countries = useAuthStore((state) => state.countries);
   const mergedCountries = useMemo(() => mergeApiCountries(countries), [countries]);
+  const allowedPhoneCountries = useMemo(() => {
+    const raw = form?.options?.countries ?? [];
+    if (!raw.length) return mergedCountries;
+
+    const iso2Set = new Set<string>();
+    const apiIdSet = new Set<number>();
+    const nameSet = new Set<string>();
+    const callingSet = new Set<string>();
+
+    const ISO3_TO_ISO2: Record<string, string> = {
+      NLD: "NL",
+      BEL: "BE",
+      DEU: "DE",
+      FRA: "FR",
+      GBR: "GB",
+      IND: "IN",
+      SUR: "SR",
+      USA: "US",
+      LUX: "LU",
+      ESP: "ES",
+      ITA: "IT",
+      POL: "PL",
+      AUT: "AT",
+      CHE: "CH",
+      TUR: "TR",
+      MAR: "MA",
+    };
+
+    for (const entry of raw) {
+      const rec = entry as Record<string, unknown>;
+      const rawId = Number(rec?.id ?? rec?.value);
+      if (Number.isFinite(rawId) && rawId > 0) apiIdSet.add(rawId);
+
+      const candidates = [rec?.sortcode_2digit, rec?.cca2, rec?.sortcode, rec?.code];
+      for (const candidate of candidates) {
+        const str = String(candidate ?? "").trim().toUpperCase();
+        if (/^[A-Z]{2}$/.test(str)) {
+          iso2Set.add(str);
+        } else if (ISO3_TO_ISO2[str]) {
+          iso2Set.add(ISO3_TO_ISO2[str]);
+        }
+      }
+
+      const rawCalling = normalizeCallingCode(
+        String(rec?.countrycode ?? rec?.country_code ?? rec?.phone_code ?? "")
+      );
+      if (rawCalling) callingSet.add(rawCalling);
+
+      const rawName = String(rec?.name ?? rec?.label ?? "").trim().toLowerCase();
+      if (rawName) nameSet.add(rawName);
+    }
+
+    const filtered = mergedCountries.filter((c) => {
+      if (c.apiId != null && apiIdSet.has(c.apiId)) return true;
+      if (iso2Set.has(String(c.cca2 || "").toUpperCase())) return true;
+      if (callingSet.has(normalizeCallingCode(c.countrycode))) return true;
+      if (nameSet.has(String(c.name || "").trim().toLowerCase())) return true;
+      return false;
+    });
+
+    return filtered.length ? filtered : mergedCountries;
+  }, [form?.options?.countries, mergedCountries]);
+
+  const allowedCountryCodes = useMemo(() => {
+    const raw = form?.options?.countries ?? [];
+    if (!raw.length) return [];
+    const seen = new Set<string>();
+    const codes: string[] = [];
+    for (const c of allowedPhoneCountries) {
+      const code = String(c.cca2 || "").trim().toUpperCase();
+      if (/^[A-Z]{2}$/.test(code) && !seen.has(code)) {
+        seen.add(code);
+        codes.push(code);
+      }
+    }
+    return codes;
+  }, [form?.options?.countries, allowedPhoneCountries]);
   const defaultCountryCode = normalizeCallingCode(item?.default_country_code) || "31";
   const text = (value?: string | null) => {
     const raw = String(value || "").trim();
@@ -235,9 +312,17 @@ export default function RelationFormScreen() {
 
   const renderPhoneField = (field: QuickRelationField, kind: "phone" | "whatsapp") => {
     const countryField = findCountryCodeField(form?.fields ?? [], field.name);
-    const countryCode =
+    const rawCountryCode =
       normalizeCallingCode(countryField ? values[countryField.name] : defaultCountryCode) ||
       defaultCountryCode;
+    const isCodeAllowed = allowedPhoneCountries.some(
+      (c) => normalizeCallingCode(c.countrycode) === rawCountryCode
+    );
+    const countryCode = isCodeAllowed
+      ? rawCountryCode
+      : normalizeCallingCode(allowedPhoneCountries[0]?.countrycode) || rawCountryCode;
+
+    const isCompanyRelation = Number(item?.category_id) === 1;
 
     return (
       <View key={field.name} style={styles.fieldWrapper}>
@@ -246,7 +331,8 @@ export default function RelationFormScreen() {
           value={values[field.name] || ""}
           setValue={(text) => setFieldValue(field.name, text)}
           countryCode={countryCode}
-          countries={mergedCountries}
+          countries={allowedPhoneCountries}
+          autoPrefixNlMobile={!(isCompanyRelation && kind === "phone")}
           placeholder={kind === "whatsapp" ? t("Enter whatsapp number") : t("Enter phone number")}
           containerStyle={[styles.phoneBox, errors[field.name] ? styles.errorBorder : null]}
           onSelect={(country) => {
@@ -282,6 +368,7 @@ export default function RelationFormScreen() {
             }}
             placeholder={t("Enter address")}
             showIcon
+            countryCodes={allowedCountryCodes}
             inputContainerStyle={[styles.inputWithIcon, error ? styles.errorBorder : null]}
           />
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
