@@ -24,6 +24,7 @@ import { useAppData } from "../../context/AppDataContext";
 import { hasPermission } from "../../utils/permissionFlags";
 import {
   collectProjectFolderNames,
+  encodeFolderRouteParam,
   fetchProjectDetails,
   fetchProjectFiles,
   projectFileId,
@@ -547,7 +548,7 @@ export default function EditProjectScreen() {
                         pathname: "/(app)/projects/photos",
                         params: {
                           projectId: String(params.id || ""),
-                          folder: name,
+                          folder: encodeFolderRouteParam(name),
                         },
                       })
                     }

@@ -12,8 +12,8 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { requireOptionalNativeModule } from "expo";
 import { File, Paths } from "expo-file-system";
-import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { useTranslation } from "react-i18next";
 import { useScreenInsets } from "../utils/screenInsets";
 import { AppColors } from "../utils/theme";
@@ -52,6 +52,52 @@ const MIN_CROP = 56;
 const STAGE_PAD = 24;
 const CORNER_HIT = 42;
 const EDGE_HIT = 28;
+
+type ImageManipulatorModule = {
+  manipulateAsync: (
+    uri: string,
+    actions?: Array<
+      | { rotate: number }
+      | { crop: { originX: number; originY: number; width: number; height: number } }
+    >,
+    saveOptions?: { compress?: number; format?: string }
+  ) => Promise<{ uri: string; width: number; height: number }>;
+  SaveFormat: { JPEG: string };
+};
+
+let cachedManipulator: ImageManipulatorModule | null | undefined;
+
+async function getImageManipulator(): Promise<ImageManipulatorModule | null> {
+  if (cachedManipulator !== undefined) return cachedManipulator;
+  try {
+    if (!requireOptionalNativeModule("ExpoImageManipulator")) {
+      cachedManipulator = null;
+      return null;
+    }
+    const loaded = (await import("expo-image-manipulator")) as ImageManipulatorModule;
+    cachedManipulator = loaded;
+    return cachedManipulator;
+  } catch {
+    cachedManipulator = null;
+    return null;
+  }
+}
+
+function getImageSize(uri: string): Promise<{ width: number; height: number }> {
+  return new Promise((resolve, reject) => {
+    Image.getSize(
+      uri,
+      (width, height) => {
+        if (width > 0 && height > 0) {
+          resolve({ width, height });
+          return;
+        }
+        reject(new Error("Invalid image size"));
+      },
+      reject
+    );
+  });
+}
 
 function ensureJpgName(name?: string | null) {
   const clean = String(name || `cropped_${Date.now()}.jpg`).trim();
@@ -198,15 +244,23 @@ export default function ImageCropModal({
           localUri = downloaded.uri;
         }
 
-        // Normalizes EXIF rotation and converts iOS HEIC -> JPEG with exact natural dimensions
-        const normalized = await manipulateAsync(localUri, [], {
-          compress: 0.95,
-          format: SaveFormat.JPEG,
-        });
+        const manipulator = await getImageManipulator();
+        if (manipulator) {
+          // Normalizes EXIF rotation and converts iOS HEIC -> JPEG with exact natural dimensions
+          const normalized = await manipulator.manipulateAsync(localUri, [], {
+            compress: 0.95,
+            format: manipulator.SaveFormat.JPEG,
+          });
+          if (!active) return;
+          setWorkingUri(normalized.uri);
+          setNaturalSize({ width: normalized.width, height: normalized.height });
+          return;
+        }
 
+        const size = await getImageSize(localUri);
         if (!active) return;
-        setWorkingUri(normalized.uri);
-        setNaturalSize({ width: normalized.width, height: normalized.height });
+        setWorkingUri(localUri);
+        setNaturalSize(size);
       } catch (err) {
         if (!active) return;
         setErrorText(err instanceof Error ? err.message : t("Something went wrong"));
@@ -236,9 +290,11 @@ export default function ImageCropModal({
     if (!workingUri || preparing || cropping || saving) return;
     try {
       setPreparing(true);
-      const rotated = await manipulateAsync(workingUri, [{ rotate: 90 }], {
+      const manipulator = await getImageManipulator();
+      if (!manipulator) return;
+      const rotated = await manipulator.manipulateAsync(workingUri, [{ rotate: 90 }], {
         compress: 0.95,
-        format: SaveFormat.JPEG,
+        format: manipulator.SaveFormat.JPEG,
       });
       setWorkingUri(rotated.uri);
       setNaturalSize({ width: rotated.width, height: rotated.height });
@@ -378,10 +434,20 @@ export default function ImageCropModal({
         naturalSize.height - originY
       );
 
-      const cropped = await manipulateAsync(
+      const manipulator = await getImageManipulator();
+      if (!manipulator) {
+        await onSave({
+          uri: workingUri,
+          name: ensureJpgName(fileName),
+          type: "image/jpeg",
+        });
+        return;
+      }
+
+      const cropped = await manipulator.manipulateAsync(
         workingUri,
         [{ crop: { originX, originY, width, height } }],
-        { compress: 0.85, format: SaveFormat.JPEG }
+        { compress: 0.85, format: manipulator.SaveFormat.JPEG }
       );
 
       await onSave({

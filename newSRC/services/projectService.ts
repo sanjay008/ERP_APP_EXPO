@@ -496,13 +496,88 @@ function normalizeFileItem(raw: unknown): ProjectFileItem | null {
   };
 }
 
-function parseFileList(raw: unknown): ProjectFileItem[] {
-  if (Array.isArray(raw)) {
-    return raw
-      .map((item) => (typeof item === "string" ? { folder_name: item, name: item } : normalizeFileItem(item)))
-      .filter((item): item is ProjectFileItem => item != null && Boolean(item.name || item.folder_name));
+const MAX_FILE_PARSE_DEPTH = 20;
+const MAX_FILE_PARSE_ITEMS = 8000;
+
+function appendFileItems(target: ProjectFileItem[], items: ProjectFileItem[]) {
+  if (!Array.isArray(items) || !items.length) return;
+  const room = MAX_FILE_PARSE_ITEMS - target.length;
+  if (room <= 0) return;
+  const limit = Math.min(items.length, room);
+  for (let i = 0; i < limit; i += 1) {
+    const item = items[i];
+    if (item) target.push(item);
   }
-  return [];
+}
+
+function parseFileList(raw: unknown, parentPath = "", depth = 0): ProjectFileItem[] {
+  if (depth > MAX_FILE_PARSE_DEPTH) return [];
+  try {
+    if (Array.isArray(raw)) {
+      const out: ProjectFileItem[] = [];
+      raw.forEach((entry) => {
+        if (out.length >= MAX_FILE_PARSE_ITEMS) return;
+        try {
+          if (typeof entry === "string") {
+            const path = normalizeFolderPath(parentPath ? `${parentPath}/${entry}` : entry);
+            if (path) out.push({ folder_name: path, name: path });
+            return;
+          }
+          const item = normalizeFileItem(entry);
+          if (!item || !(item.name || item.folder_name)) return;
+          const own = normalizeFolderPath(item.folder_name || item.name);
+          const full =
+            parentPath && own && own !== parentPath && !own.startsWith(`${parentPath}/`)
+              ? normalizeFolderPath(`${parentPath}/${own}`)
+              : own || parentPath;
+          if (full) {
+            out.push({ ...item, folder_name: full, name: item.name || full });
+          }
+          const record = asRecord(entry);
+          const nested = record?.subfolders ?? record?.children ?? record?.folders;
+          if (nested) appendFileItems(out, parseFileList(nested, full || parentPath, depth + 1));
+        } catch {
+          // Skip a bad file/folder row instead of crashing the photos screen.
+        }
+      });
+      return out;
+    }
+
+    const record = asRecord(raw);
+    if (!record) return [];
+
+    const out: ProjectFileItem[] = [];
+    Object.entries(record).forEach(([key, value]) => {
+      if (out.length >= MAX_FILE_PARSE_ITEMS) return;
+      try {
+        if (typeof value === "string") {
+          const path = normalizeFolderPath(parentPath ? `${parentPath}/${value}` : value || key);
+          if (path) out.push({ folder_name: path, name: path });
+          return;
+        }
+        if (Array.isArray(value)) {
+          const groupPath = normalizeFolderPath(parentPath ? `${parentPath}/${key}` : key);
+          appendFileItems(
+            out,
+            parseFileList(value, groupPath, depth + 1).map((item) => ({
+              ...item,
+              folder_name: item.folder_name || groupPath,
+            }))
+          );
+          return;
+        }
+        const item = normalizeFileItem(value);
+        if (!item) return;
+        const own = normalizeFolderPath(item.folder_name || item.name || key);
+        if (own) out.push({ ...item, folder_name: own, name: item.name || own });
+      } catch {
+        // Skip a bad grouped row instead of crashing the photos screen.
+      }
+    });
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 function parseFolderTemplates(raw: unknown): ProjectFolderTemplate[] {
@@ -522,18 +597,45 @@ function parseFolderTemplates(raw: unknown): ProjectFolderTemplate[] {
     .filter((item): item is ProjectFolderTemplate => item != null);
 }
 
-function parseProjectFiles(raw: unknown): ProjectFilesData {
-  const root = asRecord(raw);
-  const nested = asRecord(root?.data);
-  const source = nested ?? root ?? {};
+function pickProjectFilesSource(raw: unknown): Record<string, unknown> {
+  const root = asRecord(raw) ?? {};
+  const nested = asRecord(root.data);
+  if (
+    nested &&
+    (nested.folders != null ||
+      nested.photos != null ||
+      nested.documents != null ||
+      nested.folder_templates != null)
+  ) {
+    return nested;
+  }
+  return root;
+}
+
+export function normalizeProjectFiles(data?: Partial<ProjectFilesData> | null): ProjectFilesData {
   return {
-    folders: parseFileList(source.folders),
-    documents: parseFileList(source.documents),
-    photos: parseFileList(source.photos),
-    folder_templates: parseFolderTemplates(
-      source.folder_templates ?? root?.folder_templates
-    ),
+    folders: Array.isArray(data?.folders) ? data.folders : [],
+    documents: Array.isArray(data?.documents) ? data.documents : [],
+    photos: Array.isArray(data?.photos) ? data.photos : [],
+    folder_templates: Array.isArray(data?.folder_templates) ? data.folder_templates : [],
   };
+}
+
+function parseProjectFiles(raw: unknown): ProjectFilesData {
+  try {
+    const root = asRecord(raw);
+    const source = pickProjectFilesSource(raw);
+    return normalizeProjectFiles({
+      folders: parseFileList(source.folders),
+      documents: parseFileList(source.documents),
+      photos: parseFileList(source.photos),
+      folder_templates: parseFolderTemplates(
+        source.folder_templates ?? root?.folder_templates
+      ),
+    });
+  } catch {
+    return { folders: [], documents: [], photos: [] };
+  }
 }
 
 function filePayload(files: ProjectUploadFile[]) {
@@ -546,29 +648,52 @@ function optionalText(value?: string) {
   return next ? next : undefined;
 }
 
-export function projectFolderName(item: ProjectFileItem) {
+export function projectFolderName(item?: ProjectFileItem | null) {
+  if (!item) return "";
   return String(item.folder_name || item.name || "").trim();
 }
 
 export function collectProjectFolderNames(data: ProjectFilesData) {
   const names = new Set<string>();
-  data.folders.forEach((item) => {
+  (Array.isArray(data?.folders) ? data.folders : []).forEach((item) => {
     const name = projectFolderName(item);
     if (name) names.add(name);
   });
-  data.photos.forEach((item) => {
+  (Array.isArray(data?.photos) ? data.photos : []).forEach((item) => {
     const name = projectFolderName(item);
     if (name) names.add(name);
   });
   return [...names];
 }
 
-export function normalizeFolderPath(raw?: string | null): string {
-  return String(raw || "")
+export function normalizeFolderPath(raw?: string | string[] | null): string {
+  const value = Array.isArray(raw) ? raw.join("/") : raw;
+  return String(value || "")
     .split("/")
     .map((seg) => seg.trim())
     .filter(Boolean)
     .join("/");
+}
+
+/** Keep `/` out of Expo Router params so nested folder paths cannot break navigation. */
+const FOLDER_ROUTE_SEP = "~";
+
+export function encodeFolderRouteParam(path?: string | string[] | null): string {
+  return normalizeFolderPath(path).split("/").join(FOLDER_ROUTE_SEP);
+}
+
+export function decodeFolderRouteParam(raw?: string | string[] | null): string {
+  const joined = Array.isArray(raw) ? raw.join("/") : String(raw ?? "");
+  let decoded = joined;
+  try {
+    decoded = decodeURIComponent(joined);
+  } catch {
+    decoded = joined;
+  }
+  if (decoded.includes(FOLDER_ROUTE_SEP) && !decoded.includes("/")) {
+    return normalizeFolderPath(decoded.split(FOLDER_ROUTE_SEP).join("/"));
+  }
+  return normalizeFolderPath(decoded);
 }
 
 export function isFolderPathInside(path: string, parentPath: string): boolean {
@@ -587,22 +712,24 @@ export function buildChildFolderRows(
   parentPath = "",
   fallbackName = "Photos"
 ): ProjectPhotoFolderRow[] {
+  const folders = Array.isArray(data?.folders) ? data.folders : [];
+  const photos = Array.isArray(data?.photos) ? data.photos : [];
   const cleanParent = normalizeFolderPath(parentPath);
   const prefix = cleanParent ? `${cleanParent}/` : "";
   const map = new Map<string, ProjectPhotoFolderRow>();
   const folderByPath = new Map<string, ProjectFileItem>();
 
-  data.folders.forEach((item) => {
+  folders.forEach((item) => {
     const full = normalizeFolderPath(projectFolderName(item));
     if (full) folderByPath.set(full, item);
   });
 
   const allPaths = new Set<string>();
-  data.folders.forEach((item) => {
+  folders.forEach((item) => {
     const full = normalizeFolderPath(projectFolderName(item));
     if (full) allPaths.add(full);
   });
-  data.photos.forEach((photo) => {
+  photos.forEach((photo) => {
     const full = normalizeFolderPath(projectFolderName(photo) || fallbackName);
     if (full) allPaths.add(full);
   });
@@ -623,7 +750,14 @@ export function buildChildFolderRows(
       return;
     }
 
-    const folderRecord = folderByPath.get(childFullPath);
+    const folderRecord =
+      folderByPath.get(childFullPath) ||
+      folders.find((item) => {
+        const path = normalizeFolderPath(projectFolderName(item));
+        if (!path) return false;
+        if (path === childFullPath) return true;
+        return Boolean(prefix) && path === childDisplay && childFullPath === `${prefix}${childDisplay}`;
+      });
     map.set(childFullPath, {
       id: folderRecord?.id,
       name: childFullPath,
@@ -634,7 +768,7 @@ export function buildChildFolderRows(
     });
   });
 
-  data.photos.forEach((photo) => {
+  photos.forEach((photo) => {
     const photoPath = normalizeFolderPath(projectFolderName(photo) || fallbackName);
     if (!photoPath) return;
     map.forEach((row) => {
@@ -654,10 +788,10 @@ export function buildPhotoFolderRows(data: ProjectFilesData, fallbackName = "Pho
 
 export function folderIncludeMap(data: ProjectFilesData): Record<string, boolean> {
   const map: Record<string, boolean> = {};
-  data.folders.forEach((item) => {
+  (Array.isArray(data?.folders) ? data.folders : []).forEach((item) => {
     const name = projectFolderName(item);
     if (!name) return;
-    map[name] = Boolean(item.include_in_mail);
+    map[name] = Boolean(item?.include_in_mail);
   });
   return map;
 }
@@ -668,7 +802,7 @@ export function collectIncludeInMailPhotoIds(
   fallbackFolderName = "Photos"
 ): Array<string | number> {
   const includeByFolder = folderIncludeMap(data);
-  return data.photos
+  return (Array.isArray(data?.photos) ? data.photos : [])
     .filter((photo) => {
       const name = projectFolderName(photo) || fallbackFolderName;
       return includeByFolder[name] === true;
@@ -697,7 +831,11 @@ export async function fetchProjectFiles(projectId: string | number) {
     throw toAppApiError(response);
   }
 
-  return parseProjectFiles(response.data);
+  try {
+    return parseProjectFiles(response.data ?? response);
+  } catch {
+    return { folders: [], documents: [], photos: [] };
+  }
 }
 
 export async function uploadProjectDocument(

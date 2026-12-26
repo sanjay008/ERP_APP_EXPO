@@ -22,6 +22,8 @@ const THUMB_LEFT: Record<TriState, number> = {
 };
 
 export default function TriStateSwitch({ state, disabled = false, onPress }: Props) {
+  const safeState: TriState =
+    state === "all" || state === "partial" || state === "none" ? state : "none";
   return (
     <Pressable
       onPress={onPress}
@@ -29,16 +31,16 @@ export default function TriStateSwitch({ state, disabled = false, onPress }: Pro
       hitSlop={6}
       accessibilityRole="switch"
       accessibilityState={{
-        checked: state === "all" ? true : state === "none" ? false : "mixed",
+        checked: safeState === "all",
         disabled,
       }}
       style={[
         styles.track,
-        { backgroundColor: TRACK_COLORS[state] },
+        { backgroundColor: TRACK_COLORS[safeState] },
         disabled && styles.disabled,
       ]}
     >
-      <View style={[styles.thumb, { left: THUMB_LEFT[state] }]} />
+      <View style={[styles.thumb, { left: THUMB_LEFT[safeState] }]} />
     </Pressable>
   );
 }

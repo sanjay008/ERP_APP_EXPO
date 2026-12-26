@@ -85,6 +85,13 @@ function AppStack() {
       <Stack.Screen name="projects/index" options={{ headerShown: false }} />
       <Stack.Screen name="projects/create" options={{ headerShown: false }} />
       <Stack.Screen name="projects/edit" options={{ headerShown: false }} />
+      <Stack.Screen name="projects/contacts" options={{ headerShown: false }} />
+      <Stack.Screen name="projects/documents" options={{ headerShown: false }} />
+      <Stack.Screen name="projects/project-photos" options={{ headerShown: false }} />
+      <Stack.Screen name="projects/forms" options={{ headerShown: false }} />
+      <Stack.Screen name="projects/project-tasks" options={{ headerShown: false }} />
+      <Stack.Screen name="projects/project-tickets" options={{ headerShown: false }} />
+      <Stack.Screen name="projects/project-activity" options={{ headerShown: false }} />
       <Stack.Screen name="projects/photos" options={{ headerShown: false }} />
       <Stack.Screen name="projects/add-photos" options={{ headerShown: false }} />
       <Stack.Screen name="projects/create-folder" options={{ headerShown: false }} />

@@ -99,9 +99,11 @@ export default function AddProjectPhotosScreen() {
   }, [loadProjects]);
 
   const applyFiles = useCallback((photos: ProjectFileItem[], names: string[], selected: string) => {
-    setFolders(names);
-    setFolderPhotos(photos.filter((item) => projectFolderName(item) === selected));
-    setShowCreateFolder(names.length === 0);
+    const safePhotos = Array.isArray(photos) ? photos : [];
+    const safeNames = Array.isArray(names) ? names : [];
+    setFolders(safeNames);
+    setFolderPhotos(safePhotos.filter((item) => projectFolderName(item) === selected));
+    setShowCreateFolder(safeNames.length === 0);
   }, []);
 
   const loadFolders = useCallback(
@@ -114,7 +116,7 @@ export default function AddProjectPhotosScreen() {
         const names = collectProjectFolderNames(data);
         const nextFolder = selected && names.includes(selected) ? selected : "";
         setFolder(nextFolder);
-        applyFiles(data.photos, names, nextFolder);
+        applyFiles(Array.isArray(data?.photos) ? data.photos : [], names, nextFolder);
       } catch (error) {
         setFolders([]);
         setFolder("");

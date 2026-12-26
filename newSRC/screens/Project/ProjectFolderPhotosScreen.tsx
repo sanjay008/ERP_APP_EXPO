@@ -23,13 +23,16 @@ import { useAppData } from "../../context/AppDataContext";
 import { useApiErrorState } from "../../hooks/useApiErrorState";
 import {
   buildChildFolderRows,
+  decodeFolderRouteParam,
   deleteProjectPhotoFolder,
+  encodeFolderRouteParam,
   fetchProjectFiles,
   isFolderPathInside,
   normalizeFolderPath,
   projectFileId,
   projectFolderName,
   removeProjectFile,
+  togglePhotoFolderMail,
   uploadProjectPhoto,
   type ProjectFileItem,
   type ProjectFilesData,
@@ -37,12 +40,16 @@ import {
   type ProjectUploadFile,
 } from "../../services/projectService";
 import {
+  applyFolderMailSelection,
+  getFolderMailSelection,
   getFolderSelectionState,
   getPhotoMailSelection,
   isPhotoSelectedForMail,
   nextValueFromTriState,
+  restoreFolderMailSelection,
+  setFolderMailSelection,
   setFolderPhotosMailSelection,
-  setPhotoMailSelection,
+  setManyFolderMailSelection,
   type PhotoMailSelectionMap,
 } from "../../utils/projectPhotoSelection";
 import { hasPermission } from "../../utils/permissionFlags";
@@ -62,8 +69,7 @@ export default function ProjectFolderPhotosScreen() {
   const { setToast } = useContext(RegisterBackContext);
   const params = useLocalSearchParams<{ projectId?: string; folder?: string }>();
   const projectId = Array.isArray(params.projectId) ? params.projectId[0] : params.projectId;
-  const rawFolder = Array.isArray(params.folder) ? params.folder[0] : params.folder || "";
-  const folder = normalizeFolderPath(rawFolder);
+  const folder = decodeFolderRouteParam(params.folder);
   const folderSegments = folder ? folder.split("/") : [];
   const headerFolderName = folderSegments.length
     ? folderSegments[folderSegments.length - 1]
@@ -86,6 +92,7 @@ export default function ProjectFolderPhotosScreen() {
   const [uploading, setUploading] = useState(false);
   const [pendingDeleteFolder, setPendingDeleteFolder] = useState<ProjectPhotoFolderRow | null>(null);
   const [deletingFolder, setDeletingFolder] = useState(false);
+  const [mailBusyPath, setMailBusyPath] = useState<string | null>(null);
   const [sourceSheet, setSourceSheet] = useState(false);
   const [preview, setPreview] = useState<ProjectFileItem | null>(null);
   const [cropTarget, setCropTarget] = useState<
@@ -100,18 +107,33 @@ export default function ProjectFolderPhotosScreen() {
     try {
       setLoading(true);
       clearApiError();
-      const [data, savedSelection] = await Promise.all([
+      const [data, savedSelection, savedFolderMail] = await Promise.all([
         fetchProjectFiles(projectId),
         getPhotoMailSelection(projectId),
+        getFolderMailSelection(projectId),
       ]);
-      const matchedFolder = data.folders.find(
+      const folders = applyFolderMailSelection(
+        Array.isArray(data?.folders) ? data.folders : [],
+        savedFolderMail
+      );
+      const photosInProject = Array.isArray(data?.photos) ? data.photos : [];
+      const matchedFolder = folders.find(
         (item) => normalizeFolderPath(projectFolderName(item)) === folder
       );
-      setFilesData(data);
-      setFolderIncludeInMail(Boolean(matchedFolder?.include_in_mail));
-      setSelectionMap(savedSelection);
+      setFilesData({
+        folders,
+        documents: Array.isArray(data?.documents) ? data.documents : [],
+        photos: photosInProject,
+        folder_templates: data?.folder_templates,
+      });
+      setFolderIncludeInMail(
+        folder && Object.prototype.hasOwnProperty.call(savedFolderMail, folder)
+          ? Boolean(savedFolderMail[folder])
+          : Boolean(matchedFolder?.include_in_mail)
+      );
+      setSelectionMap(savedSelection && typeof savedSelection === "object" ? savedSelection : {});
       setPhotos(
-        data.photos.filter(
+        photosInProject.filter(
           (item) => normalizeFolderPath(projectFolderName(item)) === folder
         )
       );
@@ -239,7 +261,8 @@ export default function ProjectFolderPhotosScreen() {
     }
   };
 
-  const selectedCount = photos.filter((photo) =>
+  const photoList = Array.isArray(photos) ? photos : [];
+  const selectedCount = photoList.filter((photo) =>
     isPhotoSelectedForMail(projectFileId(photo), folderIncludeInMail, selectionMap)
   ).length;
 
@@ -261,18 +284,99 @@ export default function ProjectFolderPhotosScreen() {
     setSelectionMap(next);
   };
 
-  const childFolders = buildChildFolderRows(filesData, folder, t("Photos"));
+  let childFolders: ProjectPhotoFolderRow[] = [];
+  try {
+    childFolders = buildChildFolderRows(filesData, folder, t("Photos"));
+  } catch {
+    childFolders = [];
+  }
 
-  const toggleChildFolderSelection = async (childPath: string, currentState: "all" | "partial" | "none") => {
-    if (!projectId) return;
+  const folderPathOf = (item: ProjectFileItem) =>
+    normalizeFolderPath(projectFolderName(item));
+
+  const applyFolderMailFlag = (
+    folders: ProjectFileItem[],
+    folderPath: string,
+    includeInMail: boolean
+  ) =>
+    folders.map((item) => {
+      const path = folderPathOf(item);
+      const display = folderPath.split("/").filter(Boolean).pop() || "";
+      const matched =
+        isFolderPathInside(path, folderPath) ||
+        (Boolean(folder) && path === display && folderPath === `${folder}/${display}`);
+      return matched ? { ...item, include_in_mail: includeInMail } : item;
+    });
+
+  const toggleChildFolderSelection = async (
+    child: ProjectPhotoFolderRow,
+    currentState: "all" | "partial" | "none"
+  ) => {
+    if (!projectId || mailBusyPath) return;
+    const childPath = normalizeFolderPath(child.name);
     const nextValue = nextValueFromTriState(currentState);
-    const ids = filesData.photos
+    const photosInFolder = Array.isArray(filesData.photos) ? filesData.photos : [];
+    const ids = photosInFolder
       .filter((p) => isFolderPathInside(projectFolderName(p) || t("Photos"), childPath))
       .map((p) => projectFileId(p))
       .filter((id): id is string | number => id != null && id !== "");
-    if (!ids.length) return;
-    const next = await setFolderPhotosMailSelection(projectId, ids, nextValue);
-    setSelectionMap(next);
+
+    const previousFolders = filesData.folders.map((item) => ({ ...item }));
+    const previousSelection = { ...selectionMap };
+
+    if (ids.length) {
+      const nextSelection = await setFolderPhotosMailSelection(projectId, ids, nextValue);
+      setSelectionMap(nextSelection);
+    }
+    await setFolderMailSelection(projectId, childPath, nextValue);
+    const nestedPaths = (Array.isArray(filesData.folders) ? filesData.folders : [])
+      .map((item) => folderPathOf(item))
+      .filter((path) => path && isFolderPathInside(path, childPath));
+    if (nestedPaths.length) {
+      await setManyFolderMailSelection(projectId, nestedPaths, nextValue);
+    }
+    setFilesData((prev) => ({
+      ...prev,
+      folders: applyFolderMailFlag(prev.folders, childPath, nextValue),
+    }));
+
+    const childDisplay = child.displayName || childPath.split("/").filter(Boolean).pop() || "";
+    const matchedFolder = (Array.isArray(filesData.folders) ? filesData.folders : []).find((item) => {
+      const path = folderPathOf(item);
+      if (!path) return false;
+      if (path === childPath) return true;
+      return Boolean(folder) && path === childDisplay && childPath === `${folder}/${childDisplay}`;
+    });
+    const toggleId =
+      child.id != null && child.id !== ""
+        ? child.id
+        : matchedFolder?.id;
+
+    if (toggleId == null || toggleId === "") return;
+
+    try {
+      setMailBusyPath(childPath);
+      await togglePhotoFolderMail(toggleId, nextValue);
+      setFilesData((prev) => ({
+        ...prev,
+        folders: applyFolderMailFlag(prev.folders, childPath, nextValue),
+      }));
+    } catch (error) {
+      setFilesData((prev) => ({ ...prev, folders: previousFolders }));
+      setSelectionMap(previousSelection);
+      await restoreFolderMailSelection(projectId, previousFolders);
+      if (ids.length) {
+        await setFolderPhotosMailSelection(projectId, ids, !nextValue);
+      }
+      setToast({
+        top: 45,
+        text: parseApiError(error, t("Something went wrong")).message,
+        type: "error",
+        visible: true,
+      });
+    } finally {
+      setMailBusyPath(null);
+    }
   };
 
   const confirmDeleteSubFolder = async () => {
@@ -339,7 +443,7 @@ export default function ProjectFolderPhotosScreen() {
                     pathname: "/(app)/projects/create-folder",
                     params: {
                       projectId: String(projectId ?? ""),
-                      parentFolder: folder,
+                      parentFolder: encodeFolderRouteParam(folder),
                     },
                   })
                 }
@@ -356,7 +460,7 @@ export default function ProjectFolderPhotosScreen() {
           {childFolders.length ? (
             <View style={styles.subFolderCard}>
               {childFolders.map((sub, idx) => {
-                const subPhotos = filesData.photos.filter((p) =>
+                const subPhotos = (Array.isArray(filesData.photos) ? filesData.photos : []).filter((p) =>
                   isFolderPathInside(projectFolderName(p) || t("Photos"), sub.name)
                 );
                 const subState = getFolderSelectionState(
@@ -369,7 +473,7 @@ export default function ProjectFolderPhotosScreen() {
                     pathname: "/(app)/projects/photos",
                     params: {
                       projectId: String(projectId ?? ""),
-                      folder: sub.name,
+                      folder: encodeFolderRouteParam(sub.name),
                     },
                   });
                 return (
@@ -390,7 +494,8 @@ export default function ProjectFolderPhotosScreen() {
                     </Pressable>
                     <TriStateSwitch
                       state={subState}
-                      onPress={() => void toggleChildFolderSelection(sub.name, subState)}
+                      disabled={Boolean(mailBusyPath)}
+                      onPress={() => void toggleChildFolderSelection(sub, subState)}
                     />
                     {SHOW_FOLDER_DELETE_ACTION &&
                     canDelete &&

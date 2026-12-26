@@ -91,7 +91,7 @@ export default function ProjectSendMailPhotosSheet({
     const includeByFolder = folderIncludeMap(files);
     const map = new Map<string, ProjectFileItem[]>();
 
-    files.photos.forEach((photo) => {
+    (Array.isArray(files.photos) ? files.photos : []).forEach((photo) => {
       const name = projectFolderName(photo) || t("Photos");
       const folderIncluded = includeByFolder[name] === true;
       const photoSelected = isPhotoSelectedForMail(

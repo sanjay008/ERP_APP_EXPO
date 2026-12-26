@@ -19,8 +19,10 @@ import { useAppData } from "../../context/AppDataContext";
 import {
   buildPhotoFolderRows,
   deleteProjectPhotoFolder,
+  encodeFolderRouteParam,
   fetchProjectFiles,
   isFolderPathInside,
+  normalizeProjectFiles,
   projectFileId,
   projectFolderName,
   togglePhotoFolderMail,
@@ -30,11 +32,16 @@ import {
   type ProjectPhotoFolderRow,
 } from "../../services/projectService";
 import {
+  applyFolderMailSelection,
+  getFolderMailSelection,
   getFolderSelectionState,
   getParentSelectionState,
   getPhotoMailSelection,
   nextValueFromTriState,
+  setFolderMailSelection,
   setFolderPhotosMailSelection,
+  setManyFolderMailSelection,
+  restoreFolderMailSelection,
   type PhotoMailSelectionMap,
 } from "../../utils/projectPhotoSelection";
 import { getDropboxDirectLink } from "../../services/eventService";
@@ -166,9 +173,6 @@ export default function ProjectFilesSections({ projectId, mode = "all" }: Props)
   const canDeletePhotos =
     hasPermission(permissions, "project_photos_mobile", "delete") || canCreatePhotos;
   const SHOW_FOLDER_DELETE_ACTION = false;
-  const canToggleMail =
-    hasPermission(permissions, "project_send_mail_mobile", "create") ||
-    hasPermission(permissions, "project_mobile", "update");
 
   const [files, setFiles] = useState<ProjectFilesData>({
     folders: [],
@@ -182,23 +186,29 @@ export default function ProjectFilesSections({ projectId, mode = "all" }: Props)
   const [deletingFolder, setDeletingFolder] = useState(false);
 
   const busy = Boolean(busyKey);
-  const folderRows = useMemo(
-    () => buildPhotoFolderRows(files, t("Photos")),
-    [files, t]
-  );
+  const safeFiles = useMemo(() => normalizeProjectFiles(files), [files]);
+  const folderRows = useMemo(() => {
+    try {
+      const rows = buildPhotoFolderRows(safeFiles, t("Photos"));
+      return Array.isArray(rows) ? rows : [];
+    } catch {
+      return [];
+    }
+  }, [safeFiles, t]);
 
   const photosByFolder = useMemo(() => {
     const map = new Map<string, ProjectFileItem[]>();
     folderRows.forEach((row) => {
+      if (!row?.name) return;
       map.set(
         row.name,
-        files.photos.filter((photo) =>
+        safeFiles.photos.filter((photo) =>
           isFolderPathInside(projectFolderName(photo) || t("Photos"), row.name)
         )
       );
     });
     return map;
-  }, [files.photos, folderRows, t]);
+  }, [safeFiles.photos, folderRows, t]);
 
   const folderStates = useMemo(() => {
     const states: Record<string, "all" | "partial" | "none"> = {};
@@ -222,12 +232,17 @@ export default function ProjectFilesSections({ projectId, mode = "all" }: Props)
     if (projectId == null || projectId === "") return;
     try {
       if (!silent) setLoading(true);
-      const [fetched, savedSelection] = await Promise.all([
+      const [fetched, savedSelection, savedFolderMail] = await Promise.all([
         fetchProjectFiles(projectId),
         getPhotoMailSelection(projectId),
+        getFolderMailSelection(projectId),
       ]);
-      setFiles(fetched);
-      setSelectionMap(savedSelection);
+      const normalized = normalizeProjectFiles(fetched);
+      setFiles({
+        ...normalized,
+        folders: applyFolderMailSelection(normalized.folders, savedFolderMail),
+      });
+      setSelectionMap(savedSelection && typeof savedSelection === "object" ? savedSelection : {});
       loadedOnce.current = true;
     } catch (error) {
       const parsed = parseApiError(error, t("Something went wrong"));
@@ -298,7 +313,7 @@ export default function ProjectFilesSections({ projectId, mode = "all" }: Props)
       .map((p) => projectFileId(p))
       .filter((id): id is string | number => id != null && id !== "");
 
-    const previous = files.folders.map((item) => ({ ...item }));
+    const previous = safeFiles.folders.map((item) => ({ ...item }));
     const previousSelection = { ...selectionMap };
 
     // Immediately update all images in this folder to match nextValue (all -> green, none -> red)
@@ -308,33 +323,50 @@ export default function ProjectFilesSections({ projectId, mode = "all" }: Props)
       nextValue
     );
     setSelectionMap(nextSelection);
+    await setFolderMailSelection(projectId, folderName, nextValue);
+    const nestedPaths = safeFiles.folders
+      .map((item) => projectFolderName(item))
+      .filter((path) => path && isFolderPathInside(path, folderName));
+    if (nestedPaths.length) {
+      await setManyFolderMailSelection(projectId, nestedPaths, nextValue);
+    }
 
     setFiles((prev) => ({
       ...prev,
-      folders: prev.folders.map((item) =>
-        (folderId != null && String(item.id) === String(folderId)) ||
-        projectFolderName(item) === folderName
+      folders: (Array.isArray(prev.folders) ? prev.folders : []).map((item) =>
+        isFolderPathInside(projectFolderName(item), folderName) ||
+        (folderId != null && String(item.id) === String(folderId))
           ? { ...item, include_in_mail: nextValue }
           : item
       ),
     }));
 
-    if (!canToggleMail || folderId == null || folderId === "") return;
+    const toggleId =
+      folderId != null && folderId !== ""
+        ? folderId
+        : safeFiles.folders.find(
+            (item) =>
+              projectFolderName(item) === folderName && item.id != null && item.id !== ""
+          )?.id;
+
+    if (toggleId == null || toggleId === "") return;
 
     try {
       setBusyKey(key);
-      const result = await togglePhotoFolderMail(folderId, nextValue);
+      await togglePhotoFolderMail(toggleId, nextValue);
       setFiles((prev) => ({
         ...prev,
-        folders: prev.folders.map((item) =>
-          String(item.id) === String(folderId)
-            ? { ...item, include_in_mail: result.include_in_mail }
+        folders: (Array.isArray(prev.folders) ? prev.folders : []).map((item) =>
+          isFolderPathInside(projectFolderName(item), folderName) ||
+          (folderId != null && String(item.id) === String(folderId))
+            ? { ...item, include_in_mail: nextValue }
             : item
         ),
       }));
     } catch (error) {
-      setFiles((prev) => ({ ...prev, folders: previous }));
+      setFiles((prev) => ({ ...normalizeProjectFiles(prev), folders: previous }));
       setSelectionMap(previousSelection);
+      await restoreFolderMailSelection(projectId, previous);
       if (folderPhotoIds.length) {
         await setFolderPhotosMailSelection(projectId, folderPhotoIds, !nextValue);
       }
@@ -349,11 +381,11 @@ export default function ProjectFilesSections({ projectId, mode = "all" }: Props)
     const key = "mail:all" as const;
     if (!folderRows.length) return;
 
-    const allPhotoIds = files.photos
+    const allPhotoIds = safeFiles.photos
       .map((p) => projectFileId(p))
       .filter((id): id is string | number => id != null && id !== "");
 
-    const previous = files.folders.map((item) => ({ ...item }));
+    const previous = safeFiles.folders.map((item) => ({ ...item }));
     const previousSelection = { ...selectionMap };
 
     const nextSelection = await setFolderPhotosMailSelection(
@@ -362,22 +394,33 @@ export default function ProjectFilesSections({ projectId, mode = "all" }: Props)
       nextValue
     );
     setSelectionMap(nextSelection);
+    await setManyFolderMailSelection(
+      projectId,
+      safeFiles.folders.map((item) => projectFolderName(item)).filter(Boolean),
+      nextValue
+    );
     setFiles((prev) => ({
       ...prev,
-      folders: prev.folders.map((item) => ({ ...item, include_in_mail: nextValue })),
+      folders: (Array.isArray(prev.folders) ? prev.folders : []).map((item) => ({
+        ...item,
+        include_in_mail: nextValue,
+      })),
     }));
 
-    const toggleable = folderRows.filter((f) => f.id != null && f.id !== "");
-    if (!canToggleMail || !toggleable.length) return;
+    const toggleable = folderRows
+      .map((row) => row.id)
+      .filter((id): id is string | number => id != null && id !== "");
+    if (!toggleable.length) return;
 
     try {
       setBusyKey(key);
       await Promise.all(
-        toggleable.map((folder) => togglePhotoFolderMail(folder.id!, nextValue))
+        toggleable.map((id) => togglePhotoFolderMail(id, nextValue))
       );
     } catch (error) {
-      setFiles((prev) => ({ ...prev, folders: previous }));
+      setFiles((prev) => ({ ...normalizeProjectFiles(prev), folders: previous }));
       setSelectionMap(previousSelection);
+      await restoreFolderMailSelection(projectId, previous);
       showError(error);
     } finally {
       setBusyKey(null);
@@ -425,9 +468,9 @@ export default function ProjectFilesSections({ projectId, mode = "all" }: Props)
       <View style={styles.card}>
         {loading ? (
           <ActivityIndicator color={AppColors.primary} />
-        ) : files.documents.length ? (
+        ) : safeFiles.documents.length ? (
           <View style={styles.docGrid}>
-            {files.documents.map((item, index) => {
+            {safeFiles.documents.map((item, index) => {
               const url = projectFileUrl(item);
               const thumb = projectFileThumb(item);
               const title = projectFileShortLabel(item, 10);
@@ -500,14 +543,25 @@ export default function ProjectFilesSections({ projectId, mode = "all" }: Props)
           <ActivityIndicator color={AppColors.primary} />
         ) : folderRows.length ? (
           folderRows.map((folder, index) => {
-            const openFolder = () =>
-              router.push({
-                pathname: "/(app)/projects/photos",
-                params: {
-                  projectId: String(projectId ?? ""),
-                  folder: folder.name,
-                },
-              });
+            if (!folder?.name) return null;
+            const openFolder = () => {
+              try {
+                router.push({
+                  pathname: "/(app)/projects/photos",
+                  params: {
+                    projectId: String(projectId ?? ""),
+                    folder: encodeFolderRouteParam(folder.name),
+                  },
+                });
+              } catch {
+                setToast({
+                  top: 45,
+                  text: t("Something went wrong"),
+                  type: "error",
+                  visible: true,
+                });
+              }
+            };
             const mailBusy = busyKey === `mail:${String(folder.id ?? folder.name)}`;
             return (
               <View

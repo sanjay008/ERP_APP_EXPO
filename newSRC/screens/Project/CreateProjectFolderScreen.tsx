@@ -16,6 +16,7 @@ import SelectionBottomSheet, { type SheetOption } from "../../Components/Selecti
 import { RegisterBackContext } from "../../constants/GoBackContext";
 import {
   createProjectPhotoFolders,
+  decodeFolderRouteParam,
   fetchProjectFiles,
   type ProjectFolderTemplate,
 } from "../../services/projectService";
@@ -34,9 +35,7 @@ export default function CreateProjectFolderScreen() {
   const { setToast } = useContext(RegisterBackContext);
   const params = useLocalSearchParams<{ projectId?: string; parentFolder?: string }>();
   const projectId = Array.isArray(params.projectId) ? params.projectId[0] : params.projectId;
-  const parentFolder = Array.isArray(params.parentFolder)
-    ? params.parentFolder[0]
-    : params.parentFolder || "";
+  const parentFolder = decodeFolderRouteParam(params.parentFolder);
 
   const [folderCount, setFolderCount] = useState("1");
   const [folderName, setFolderName] = useState("");

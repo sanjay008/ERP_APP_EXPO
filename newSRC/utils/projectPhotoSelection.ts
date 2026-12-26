@@ -13,6 +13,97 @@ function storageKey(projectId: string | number) {
   return `project_photo_mail_selection_v1:${String(projectId)}`;
 }
 
+function folderMailStorageKey(projectId: string | number) {
+  return `project_photo_folder_mail_v1:${String(projectId)}`;
+}
+
+export type FolderMailSelectionMap = Record<string, boolean>;
+
+export async function getFolderMailSelection(
+  projectId: string | number
+): Promise<FolderMailSelectionMap> {
+  try {
+    const raw = await AsyncStorage.getItem(folderMailStorageKey(projectId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as FolderMailSelectionMap) : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function setFolderMailSelection(
+  projectId: string | number,
+  folderPath: string,
+  includeInMail: boolean
+): Promise<FolderMailSelectionMap> {
+  const current = await getFolderMailSelection(projectId);
+  const key = String(folderPath || "").trim();
+  if (!key) return current;
+  const next: FolderMailSelectionMap = { ...current, [key]: includeInMail };
+  try {
+    await AsyncStorage.setItem(folderMailStorageKey(projectId), JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}
+
+export async function setManyFolderMailSelection(
+  projectId: string | number,
+  folderPaths: string[],
+  includeInMail: boolean
+): Promise<FolderMailSelectionMap> {
+  const current = await getFolderMailSelection(projectId);
+  const next: FolderMailSelectionMap = { ...current };
+  folderPaths.forEach((path) => {
+    const key = String(path || "").trim();
+    if (key) next[key] = includeInMail;
+  });
+  try {
+    await AsyncStorage.setItem(folderMailStorageKey(projectId), JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}
+
+export async function restoreFolderMailSelection(
+  projectId: string | number,
+  folders: Array<{ folder_name?: string; name?: string; include_in_mail?: boolean }>
+): Promise<FolderMailSelectionMap> {
+  const current = await getFolderMailSelection(projectId);
+  const next: FolderMailSelectionMap = { ...current };
+  (Array.isArray(folders) ? folders : []).forEach((item) => {
+    const key = String(item?.folder_name || item?.name || "").trim();
+    if (key) next[key] = Boolean(item?.include_in_mail);
+  });
+  try {
+    await AsyncStorage.setItem(folderMailStorageKey(projectId), JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}
+
+export function applyFolderMailSelection<T extends { folder_name?: string; name?: string; include_in_mail?: boolean }>(
+  folders: T[],
+  overrides: FolderMailSelectionMap
+): T[] {
+  if (!Array.isArray(folders) || !overrides || typeof overrides !== "object") {
+    return Array.isArray(folders) ? folders : [];
+  }
+  return folders.map((item) => {
+    const path = String(item?.folder_name || item?.name || "")
+      .split("/")
+      .map((seg) => seg.trim())
+      .filter(Boolean)
+      .join("/");
+    if (!path || !Object.prototype.hasOwnProperty.call(overrides, path)) return item;
+    return { ...item, include_in_mail: Boolean(overrides[path]) };
+  });
+}
+
 export async function getPhotoMailSelection(
   projectId: string | number
 ): Promise<PhotoMailSelectionMap> {
@@ -80,17 +171,18 @@ export function getFolderSelectionState(
   folderIncludeInMail: boolean,
   overrides: PhotoMailSelectionMap
 ): TriState {
-  if (!photosInFolder.length) {
+  const photos = Array.isArray(photosInFolder) ? photosInFolder : [];
+  if (!photos.length) {
     return folderIncludeInMail ? "all" : "none";
   }
   let selectedCount = 0;
-  for (const photo of photosInFolder) {
+  for (const photo of photos) {
     if (isPhotoSelectedForMail(projectFileId(photo), folderIncludeInMail, overrides)) {
       selectedCount += 1;
     }
   }
   if (selectedCount === 0) return "none";
-  if (selectedCount === photosInFolder.length) return "all";
+  if (selectedCount === photos.length) return "all";
   return "partial";
 }
 
@@ -119,13 +211,13 @@ export async function resolveSelectedMailPhotoIds(
 ): Promise<Array<string | number>> {
   const overrides = await getPhotoMailSelection(projectId);
   const includeByFolder: Record<string, boolean> = {};
-  data.folders.forEach((item) => {
+  (Array.isArray(data?.folders) ? data.folders : []).forEach((item) => {
     const name = projectFolderName(item);
     if (!name) return;
-    includeByFolder[name] = Boolean(item.include_in_mail);
+    includeByFolder[name] = Boolean(item?.include_in_mail);
   });
 
-  return data.photos
+  return (Array.isArray(data?.photos) ? data.photos : [])
     .filter((photo) => {
       const name = projectFolderName(photo) || fallbackFolderName;
       const folderIncluded = includeByFolder[name] === true;
